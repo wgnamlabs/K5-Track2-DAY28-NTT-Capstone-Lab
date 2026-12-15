@@ -1,0 +1,358 @@
+{
+  "uid": "vin-day28",
+  "title": "Capstone Day 28",
+  "schemaVersion": 39,
+  "refresh": "10s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "C?ng thu th?p metrics",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "day28-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up",
+          "legendFormat": "{{job}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "T? l? chat th?nh c?ng trong 1 gi?",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "day28-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "day28:chat_availability:1h",
+          "legendFormat": "Agent"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "?? tr? P95 agent v? LiteLLM",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "day28-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "day28:chat_latency:p95_5m",
+          "legendFormat": "Agent"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(litellm_request_total_latency_metric_bucket[5m])))",
+          "legendFormat": "LiteLLM"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Chi ph? m? h?nh",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "day28-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 7,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(litellm_spend_metric_total)",
+          "legendFormat": "USD"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Token v?o v? ra m?i gi?y",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "day28-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(litellm_input_tokens_metric_total[5m]))",
+          "legendFormat": "V?o"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(litellm_output_tokens_metric_total[5m]))",
+          "legendFormat": "Ra"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Phi?n b?n Gold",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "day28-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 14,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "day28_pipeline_gold_version",
+          "legendFormat": "Phi?n b?n"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Th?i gian k? t? l?n publish",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "day28-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - day28_pipeline_published_seconds",
+          "legendFormat": "Tu?i b?n c?ng b?"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "?? tr? CDC",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "day28-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 21,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "day28_pipeline_cdc_delay_seconds",
+          "legendFormat": "?? tr?"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "L??t g?i tool theo t?n",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "day28-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (tool) (rate(day28_agent_tool_calls_total[5m]))",
+          "legendFormat": "{{tool}}"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Tool b? t? ch?i theo vai tr?",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "day28-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 28,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (tool, role) (rate(day28_agent_tool_denied_total[5m]))",
+          "legendFormat": "{{tool}} ? {{role}}"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "K?t qu? ch?y sandbox",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "day28-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 35,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (outcome) (rate(day28_sandbox_runs_total[5m]))",
+          "legendFormat": "{{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "K?t qu? t?c v? A2A",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "day28-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 35,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (outcome) (rate(day28_a2a_tasks_total[5m]))",
+          "legendFormat": "{{outcome}}"
+        }
+      ]
+    }
+  ]
+}

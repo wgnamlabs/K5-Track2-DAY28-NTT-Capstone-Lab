@@ -1,0 +1,8 @@
+CP5 sandbox component smoke test
+UTC: 2026-12-15T09:35:41.5831557Z
+Command: python scripts/lab.py verify-sandbox
+
+Sandbox passed auth, UID, read-only filesystem, network isolation, timeout and metrics. Runtime: runc.
+Docker: no temporary job containers remained.
+
+Scope: sandbox-runner directly. The Agent API case still requires the integrated agent.
