@@ -47,22 +47,31 @@ def read_env(path):
 
 
 def init_env():
-    lines = ["# Local secrets. Do not commit."]
+    path = ROOT / ".env"
+    existing = read_env(path)
+    lines = []
     for name in read_env(ROOT / ".env.example"):
+        if name in existing:
+            continue
         if name == "LITELLM_MASTER_KEY":
             value = "sk-" + secrets.token_hex(24)
+        elif name == "LANGFUSE_PUBLIC_KEY":
+            value = "pk-lf-" + secrets.token_hex(24)
+        elif name == "LANGFUSE_SECRET_KEY":
+            value = "sk-lf-" + secrets.token_hex(24)
+        elif name == "LANGFUSE_ENCRYPTION_KEY":
+            value = secrets.token_hex(32)
         elif name not in {"LLM_API_KEY", "LLM_MODEL"}:
             value = secrets.token_hex(24)
         else:
             continue
         lines.append(f"{name}={value}")
-    try:
-        fd = os.open(ROOT / ".env", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
+    if not lines:
         return
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as env_file:
-        env_file.write("\n".join(lines) + "\n")
-    print("Created .env with local credentials.", flush=True)
+        env_file.write("\n" + "\n".join(lines) + "\n")
+    print("Initialized missing local credentials in .env.", flush=True)
 
 
 def compose(*args, capture=False):
@@ -187,6 +196,45 @@ def model_up():
     compose("--profile", "models", "up", "-d", "--wait", "--wait-timeout", "420", "litellm")
 
 
+def sandbox_up():
+    init_env()
+    subprocess.run(["docker", "pull", "python:3.12-slim"], cwd=ROOT, check=True)
+    compose("--profile", "sandbox", "up", "-d", "--build", "--wait", "sandbox-runner")
+
+
+def verify_sandbox():
+    with (ROOT / "tests" / "sandbox_smoke.py").open("rb") as smoke:
+        subprocess.run(
+            ["docker", "compose", "exec", "-T", "sandbox-runner", "python", "-"],
+            cwd=ROOT,
+            stdin=smoke,
+            check=True,
+        )
+
+
+def observe_up():
+    init_env()
+    values = read_env(ROOT / ".env")
+    key = os.environ.get("QDRANT_API_KEY", values["QDRANT_API_KEY"])
+    key_file = ROOT / ".work" / "monitoring" / "qdrant.key"
+    key_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    key_file.write_text(key, encoding="utf-8")
+    key_file.chmod(0o644)  # The default Prometheus container UID reads this mounted file.
+    compose("--profile", "observability", "up", "-d", "--wait", "prometheus", "grafana")
+
+
+def trace_up():
+    init_env()
+    compose("up", "-d", "--wait", "minio")
+    minio_buckets("create")
+    compose("--profile", "trace", "up", "-d", "--wait", "--wait-timeout", "240", "langfuse-web", "langfuse-worker")
+
+
+def platform_status(action):
+    profiles = ("--profile", "models", "--profile", "sandbox", "--profile", "observability", "--profile", "trace")
+    compose(*profiles, *action)
+
+
 def verify_models():
     key = os.environ.get("LITELLM_MASTER_KEY", read_env(ROOT / ".env").get("LITELLM_MASTER_KEY", ""))
     if not key:
@@ -226,6 +274,44 @@ def verify_models():
     print("LiteLLM: llm returned chat content and Prometheus metrics are available.", flush=True)
 
 
+def model_keys():
+    base = "http://127.0.0.1:28108"
+    master = os.environ.get("LITELLM_MASTER_KEY", read_env(ROOT / ".env").get("LITELLM_MASTER_KEY"))
+    if not master:
+        raise RuntimeError("LITELLM_MASTER_KEY is required. Run init-env first.")
+    target = ROOT / ".work" / "litellm-keys.env"
+    target.parent.mkdir(exist_ok=True)
+    keys = read_env(target)
+    services = {
+        "AGENT_LITELLM_KEY": ("agent-api", ["llm", "embed"], 1.0),
+        "RESEARCH_LITELLM_KEY": ("research-agent", ["llm"], 0.5),
+        "PIPELINE_LITELLM_KEY": ("pipeline", ["embed"], 0.1),
+        "KNOWLEDGE_LITELLM_KEY": ("mcp-knowledge", ["embed"], 0.1),
+    }
+    for variable, (alias, allowed, budget) in services.items():
+        if variable in keys:
+            try:
+                check = Request(base + "/key/info", headers={"Authorization": "Bearer " + keys[variable]})
+                with urlopen(check, timeout=10):
+                    continue
+            except HTTPError as error:
+                if error.code not in (401, 403, 404):
+                    raise
+        payload = {"key_alias": alias, "models": allowed, "max_budget": budget}
+        headers = {"Authorization": "Bearer " + master, "Content-Type": "application/json"}
+        request = Request(base + "/key/generate", data=json.dumps(payload).encode(), headers=headers)
+        with urlopen(request, timeout=15) as response:
+            keys[variable] = json.load(response)["key"]
+        with tempfile.NamedTemporaryFile(mode="w", dir=target.parent, delete=False, encoding="utf-8") as handle:
+            temporary = Path(handle.name)
+            handle.write("".join(f"{name}={value}\n" for name, value in keys.items()))
+        try:
+            temporary.replace(target)
+        finally:
+            temporary.unlink(missing_ok=True)
+    print("Virtual keys available in .work/litellm-keys.env.", flush=True)
+
+
 def test():
     runner = ROOT / "tests" / "run_acceptance.py"
     if not runner.is_file():
@@ -241,9 +327,14 @@ def main():
         "models": models,
         "model-up": model_up,
         "verify-models": verify_models,
+        "model-keys": model_keys,
+        "sandbox-up": sandbox_up,
+        "verify-sandbox": verify_sandbox,
+        "observe-up": observe_up,
+        "trace-up": trace_up,
         "test": test,
-        "stop": lambda: compose("--profile", "models", "stop"),
-        "status": lambda: compose("--profile", "models", "ps", "-a"),
+        "stop": lambda: platform_status(["stop"]),
+        "status": lambda: platform_status(["ps", "-a"]),
     }
     parser = argparse.ArgumentParser(description="Day 28 lab foundation")
     parser.add_argument("action", choices=actions)

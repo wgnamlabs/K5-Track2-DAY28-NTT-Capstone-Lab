@@ -1,5 +1,38 @@
 name: vin-day28
 
+x-langfuse-env: &langfuse-env
+  NEXTAUTH_URL: http://localhost:28109
+  NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-}
+  DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD:?Run python scripts/lab.py init-env}@postgres:5432/langfuse
+  SALT: ${LANGFUSE_SALT:-}
+  ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-}
+  TELEMETRY_ENABLED: "false"
+  CLICKHOUSE_URL: http://clickhouse:8123
+  CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+  CLICKHOUSE_USER: langfuse
+  CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
+  CLICKHOUSE_CLUSTER_ENABLED: "false"
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_AUTH: ${REDIS_PASSWORD:-}
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://minio:9000
+  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: day28-admin
+  LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?Run python scripts/lab.py init-env}
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+
+x-langfuse-dependencies: &langfuse-dependencies
+  postgres:
+    condition: service_healthy
+  minio:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
+  clickhouse:
+    condition: service_healthy
+
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -127,6 +160,9 @@ services:
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Run python scripts/lab.py init-env}
       DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD:?Run python scripts/lab.py init-env}@postgres:5432/litellm
+      LANGFUSE_HOST: http://langfuse-web:3000
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
     ports:
       - "127.0.0.1:28108:4000"
     volumes:
@@ -136,7 +172,7 @@ services:
         condition: service_healthy
       vllm-embedding:
         condition: service_healthy
-    networks: [core-net, agents-net, models]
+    networks: [core-net, agents-net, models, obs-net]
     mem_limit: 2g
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=4)"]
@@ -144,6 +180,134 @@ services:
       timeout: 6s
       retries: 12
       start_period: 30s
+
+  sandbox-runner:
+    build: ./services/sandbox-runner
+    profiles: [sandbox]
+    environment:
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN:?Run python scripts/lab.py init-env}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks: [sandbox-net]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 384m
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5)"]
+      interval: 5s
+      timeout: 7s
+      retries: 6
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [observability]
+    ports:
+      - "127.0.0.1:28106:9090"
+    volumes:
+      - ./infra/observability/prometheus:/etc/prometheus:ro
+      - ./.work/monitoring/qdrant.key:/run/day28/qdrant.key:ro
+      - prometheus-data:/prometheus
+    networks: [obs-net, agents-net, core-net, sandbox-net]
+    mem_limit: 512m
+    healthcheck:
+      test: [CMD, wget, -qO-, "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 4s
+      retries: 8
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    profiles: [observability]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "127.0.0.1:28105:3000"
+    volumes:
+      - ./infra/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    networks: [obs-net]
+    mem_limit: 512m
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -qO-, "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8.33.6-alpine
+    profiles: [trace]
+    environment:
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+    networks: [obs-net]
+    mem_limit: 1536m
+    healthcheck:
+      test: [CMD, wget, -qO-, "http://127.0.0.1:8123/ping"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+
+  redis:
+    image: redis:7.2.11-alpine
+    profiles: [trace]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-}
+    command: [sh, -ec, 'exec redis-server --requirepass "$$REDISCLI_AUTH" --appendonly yes --maxmemory 128mb --maxmemory-policy noeviction']
+    volumes:
+      - redis-data:/data
+    networks: [obs-net]
+    mem_limit: 256m
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+
+  langfuse-web:
+    image: langfuse/langfuse:3.227.1
+    profiles: [trace]
+    environment:
+      <<: *langfuse-env
+      LANGFUSE_INIT_ORG_ID: day28
+      LANGFUSE_INIT_ORG_NAME: Day 28
+      LANGFUSE_INIT_PROJECT_ID: capstone
+      LANGFUSE_INIT_PROJECT_NAME: Capstone
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_INIT_USER_EMAIL: admin@day28.local
+      LANGFUSE_INIT_USER_NAME: Day 28 Admin
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_ADMIN_PASSWORD:-}
+    ports:
+      - "127.0.0.1:28109:3000"
+    networks: [obs-net, core-net]
+    mem_limit: 1536m
+    depends_on: *langfuse-dependencies
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/public/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 15s
+
+  langfuse-worker:
+    image: langfuse/langfuse-worker:3.227.1
+    profiles: [trace]
+    environment: *langfuse-env
+    networks: [obs-net, core-net]
+    mem_limit: 1g
+    depends_on:
+      <<: *langfuse-dependencies
+      langfuse-web:
+        condition: service_healthy
 
 networks:
   core-net:
@@ -159,3 +323,7 @@ volumes:
   kafka-data:
   minio-data:
   qdrant-data:
+  prometheus-data:
+  grafana-data:
+  clickhouse-data:
+  redis-data:

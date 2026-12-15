@@ -1,0 +1,41 @@
+rule_files:
+  - slo.yml
+evaluation_interval: 10s
+
+tests:
+  - interval: 10s
+    input_series:
+      - series: 'up{job="pipeline"}'
+        values: '1+0x120'
+      - series: 'day28_pipeline_steps_total{step="bronze",outcome="ok"}'
+        values: '0+1x120'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: PipelineStalled
+        exp_alerts: []
+  - interval: 10s
+    input_series:
+      - series: 'up{job="pipeline"}'
+        values: '1+0x120'
+      - series: 'day28_pipeline_steps_total{step="bronze",outcome="ok"}'
+        values: '0+0x120'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: PipelineStalled
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: PipelineStalled
+        exp_alerts:
+          - exp_labels: {}
+  - interval: 10s
+    input_series:
+      - series: 'up{job="sandbox-runner"}'
+        values: '1 0 0 0 0 0 0 0 1'
+    alert_rule_test:
+      - eval_time: 1m10s
+        alertname: ScrapeDown
+        exp_alerts:
+          - exp_labels: {job: sandbox-runner}
+      - eval_time: 1m20s
+        alertname: ScrapeDown
+        exp_alerts: []
