@@ -1,0 +1,34 @@
+CP2 Debezium CDC
+Date: 2026-12-15 (UTC+7 afternoon), branch feat/data-cdc, Docker 28.3.0, seed 28 loaded and verified.
+
+$ python scripts/data.py cdc
+Migration 002-data-sources.sql: already applied.
+vin-cdc connector RUNNING
+  vin.crm.accounts           200 messages (table crm.accounts: 200 rows)
+  vin.erp.orders            2000 messages (table erp.orders: 2000 rows)
+  vin.erp.credit_requests    300 messages (table erp.credit_requests: 300 rows)
+  first event: key={"id": "C-1001"} op=r snapshot=first
+CDC OK: connector vin-cdc RUNNING, snapshot of 3 tables in Kafka.
+
+$ python scripts/data.py cdc-probe
+UPDATE crm.accounts SET credit_vnd = 311000000 WHERE id = 'C-1001'  (was 310000000)
+  event at offset 200 after 8.8 s: key={"id": "C-1001"} op=u credit_vnd None -> 311000000
+  restored C-1001 to the seed value (one more update event).
+CDC probe OK.
+(8.8 s is wall time of the probe, which polls end offsets by starting a Kafka CLI JVM via
+docker exec each time; the probe now also prints commit -> Debezium latency from the event.)
+
+$ python scripts/data.py verify   # after the probe restored the row
+Verify OK: Postgres equals seed 28, publication day28_publication covers 3 tables, grants least-privilege.
+
+Replication slot (pg_replication_slots): day28_debezium | pgoutput | active = t
+$ docker compose run --rm register-cdc   # second registration is idempotent
+vin-cdc connector RUNNING
+
+Re-run after the Docker restart (output format with Debezium latency):
+$ python scripts/data.py cdc-probe
+UPDATE crm.accounts SET credit_vnd = 311000000 WHERE id = 'C-1001'  (was 310000000)
+  event at offset 204: key={"id": "C-1001"} op=u credit_vnd -> 311000000 updated_at=2026-12-15T10:12:03.230361Z
+  commit -> Debezium 180 ms; seen by this probe after 1.7 s (includes polling via docker exec)
+  restored C-1001 to the seed value (one more update event).
+CDC probe OK.

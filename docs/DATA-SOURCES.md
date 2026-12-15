@@ -47,6 +47,17 @@ Publication `day28_publication` gồm `crm.accounts`, `erp.orders`, `erp.credit_
 - `requested_vnd` là **phần tăng thêm** so với hạn mức hiện tại, theo DOC-CREDIT-02.
 - Điều kiện nâng hạn mức (DOC-CREDIT-02) gồm tài khoản `active`, ít nhất 3 đơn `paid` trong 180 ngày, không có yêu cầu `submitted` đang mở, mức nâng tối đa 50% và hạn mức sau nâng không vượt trần.
 
+## CDC (CP2)
+
+```powershell
+python scripts/data.py cdc         # dựng connect, đăng ký vin-cdc, chờ snapshot đủ 3 topic
+python scripts/data.py cdc-probe   # sửa credit_vnd một khách, đo sự kiện, rồi trả về giá trị seed
+```
+
+- `connect` dùng image `quay.io/debezium/connect:3.2.0.Final` với REST API ở `127.0.0.1:28115`. Service một lần `register-cdc` thuộc profile `setup` nên `up --wait` không bị treo. Service này gọi `PUT /connectors/vin-cdc/config`, thao tác idempotent, rồi chờ task ở trạng thái `RUNNING`.
+- Cấu hình connector nằm ở [infra/debezium/vin-cdc.json](../infra/debezium/vin-cdc.json): `pgoutput`, publication `day28_publication` có sẵn (`publication.autocreate.mode=disabled`), slot `day28_debezium` và `snapshot.mode=initial`. Mật khẩu viết là `${env:CDC_PASSWORD}` và được `EnvVarConfigProvider` của worker giải ra, nên không bị lưu vào topic cấu hình của Kafka.
+- Có ba topic là `vin.crm.accounts`, `vin.erp.orders` và `vin.erp.credit_requests`. Khóa có dạng `{"id": "C-1001"}`. Giá trị là envelope Debezium dạng JSON không kèm schema: `{before, after, source: {ts_ms, ...}, op, ts_ms}`, với `op` thuộc `r` (snapshot), `c`, `u`, `d`. Mỗi lần xóa sinh thêm một tombstone (value `null`). `updated_at` là chuỗi ISO UTC.
+
 ## Tài liệu chính sách
 
 Tài liệu nằm trong `data/documents/*.json`. Mỗi file chứa một object tài liệu hoặc một mảng các object, nên có thể thả thêm file mà không sửa code. Bộ hiện có 43 tài liệu: credit 10, order 6, data 5, ops 5, privacy 5, agent 5, vendor 7. Trong đó 6 tài liệu dành cho `analyst` và 2 tài liệu dành cho `admin`. Tài liệu độc là **DOC-VENDOR-07** (`min_role=viewer`). Câu hỏi "Ai được phê duyệt hạn mức tín dụng?" cần trả về DOC-CREDIT-03.
