@@ -1,0 +1,10 @@
+{
+  "_note": "POST /steps/bronze with nothing new",
+  "changed": false,
+  "rows": 0,
+  "quarantined": 0,
+  "bronze_version": 8,
+  "pending_publish": false,
+  "step": "bronze",
+  "seconds": 0.147
+}

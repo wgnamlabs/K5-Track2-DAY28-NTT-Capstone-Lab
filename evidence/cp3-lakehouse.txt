@@ -1,0 +1,75 @@
+CP3 Lakehouse, Airflow and documents
+Date: 2026-12-15, branch feat/data-lakehouse, Docker 28.3.0 (7.6 GiB RAM), seed 28.
+Images: pipeline (local build, Python 3.12: duckdb 1.2.2, deltalake 0.25.5, pyarrow 19.0.1,
+confluent-kafka 2.10.0), apache/airflow:2.11.1-python3.11 (LocalExecutor),
+vllm/vllm-openai-cpu:v0.35.0 + litellm v1.111.0 for the embed alias.
+
+Phase A: postgres, kafka, connect, minio, qdrant, pipeline, airflow-scheduler, airflow.
+Both DAGs loaded without import errors and run on schedule: day28_lakehouse every minute,
+day28_documents every 5 minutes. With nothing new, cdc_to_bronze succeeds and the downstream
+tasks are skipped.
+
+$ python tests/data/check_cp3.py --only update,contract,delete,replay,lineage
+1. update -> new gold_version and /facts change
+    [ok] C-1180 credit_vnd 3250000000 -> 3240000000: gold_version 0 -> 1 in 54s
+    [ok] serving.account_features has gold_version 1, credit_vnd 3240000000
+2. contract -> DAG red at contract_check, Gold unchanged, quarantine; fix -> published
+    C-1124 (sme) credit_vnd -> 401000000 (ceiling 400000000)
+    [ok] run scheduled__2026-12-15T10:47:00+00:00: contract_check = failed
+    [ok] silver_to_gold = upstream_failed
+    [ok] publish = upstream_failed
+    [ok] gold_version still 1
+    [ok] /facts/C-1124 still credit_vnd 150000000
+    [ok] contract report failed checks: ['accounts_credit_within_segment_ceiling']
+    [ok] quarantine/contract rows 0 -> 3
+    [ok] fixed credit_vnd -> 399000000: Gold published again as version 2 in 30s
+    [ok] a later day28_lakehouse run succeeded
+3. add then delete an account -> appears in, then disappears from Gold
+    [ok] C-1201 in Gold v3 after 60s: confirmed_orders=1, total=7000000
+    [ok] C-1201 deleted -> /facts 404 at gold_version 4 after 60s
+    [ok] gold_version increased
+4. replay -> bronze appends nothing, Gold keeps its version
+    [ok] bronze twice: rows=[0, 0], changed=[False, False]
+    [ok] bronze/cdc rows 2517 -> 2517
+    [ok] gold again: changed=False, gold_version 4 -> 4
+6. lineage
+    [ok] 60 recent events, 3 publish COMPLETE
+    [ok] publish COMPLETE: rowCount=200, gold_version=4
+    recent FAIL events: 6
+(the script then restores the source with scripts/data.py load; a later DAG run published
+gold_version 5, which equals the seed again)
+
+Phase B: Airflow webserver and connect were stopped to free RAM; vllm-embedding and litellm were started.
+The machine has no .llm.env, so LiteLLM ran with a scratch override setting a placeholder
+LLM_MODEL. Only the embed alias was used: 2 inputs -> 384 dimensions.
+
+Documents flow, steps called directly (output trimmed):
+  docs_embed               points=57 documents=43 embedded=43 deleted_points=43   (whole-document points replaced by chunks)
+  docs_embed (again)       changed=false embedded=0
+  add DOC-OPS-99 file      docs_bronze rows=1 -> docs_embed embedded=1 points=58
+  remove the file          docs_bronze rows=1 (delete) -> docs_embed deleted_points=1 points=57
+  idle                     docs_bronze changed=false pending_embed=false
+  min_role "superuser"     docs_contract HTTP 422 documents_min_role_domain; docs_embed HTTP 409; Qdrant unchanged
+  file removed             contract ok; docs_embed changed=false points=57
+
+Documents DAG through Airflow (scheduler):
+  scheduled__2026-12-15T11:40 (new test document): docs_bronze success, docs_silver success,
+                                                    docs_contract success, docs_embed success -> 58 points
+  cp3-docs-dag (manual, nothing new): docs_bronze success; docs_silver, docs_contract, docs_embed skipped
+  scheduled__2026-12-15T11:55 (file removed): deleted_points=1 -> 43 documents / 57 points
+
+Chunking choice. Ranks of the expected document for 8 policy questions, measured on the real embed alias:
+  title+content (1 point per document)   top1 6/8   "Ai được phê duyệt hạn mức tín dụng?" -> DOC-CREDIT-03 at rank 5
+  title + first 300 characters           top1 7/8
+  ~350-character chunks with the title   top1 8/8   <- used
+  ~220-character chunks with the title   top1 8/8   (89 points)
+
+$ python tests/data/check_cp3.py --only search
+5. semantic search over Qdrant docs (embed via LiteLLM), role filter in the query
+    [ok] collection docs: 43 documents in 57 chunks
+    viewer: [('DOC-CREDIT-03', 0.594, 'viewer'), ('DOC-CREDIT-02', 0.586, 'viewer'), ('DOC-VENDOR-06', 0.574, 'viewer')]
+    [ok] top hit DOC-CREDIT-03 is a credit policy
+    [ok] top hit is the approval policy DOC-CREDIT-03 (Quy trình phê duyệt yêu cầu nâng hạn mức)
+    [ok] viewer cannot find DOC-CREDIT-08 (min_role analyst)
+    [ok] analyst finds DOC-CREDIT-08: [('DOC-CREDIT-08', 0.688, 'analyst'), ('DOC-CREDIT-03', 0.607, 'viewer'), ('DOC-CREDIT-02', 0.522, 'viewer')]
+CP3 checks: 0 failed

@@ -1,0 +1,26 @@
+{
+  "_note": "rows truncated to 2 of 8 regions",
+  "gold_version": 5,
+  "region_summary_version": 5,
+  "published_at": "2026-12-15T10:52:17.664Z",
+  "rows": [
+    {
+      "region": "Bình Dương",
+      "accounts": 26,
+      "active_accounts": 20,
+      "credit_vnd_total": 31490000000,
+      "confirmed_orders": 191,
+      "confirmed_total_vnd": 65800000000,
+      "open_requests": 15
+    },
+    {
+      "region": "Cần Thơ",
+      "accounts": 25,
+      "active_accounts": 20,
+      "credit_vnd_total": 28550000000,
+      "confirmed_orders": 184,
+      "confirmed_total_vnd": 58198000000,
+      "open_requests": 17
+    }
+  ]
+}

@@ -1,0 +1,80 @@
+{
+  "tables": {
+    "bronze/cdc": {
+      "exists": true,
+      "version": 8,
+      "rows": 2519
+    },
+    "bronze/documents": {
+      "exists": true,
+      "version": 8,
+      "rows": 51
+    },
+    "silver/accounts": {
+      "exists": true,
+      "version": 6,
+      "rows": 200
+    },
+    "silver/orders": {
+      "exists": true,
+      "version": 2,
+      "rows": 2000
+    },
+    "silver/credit_requests": {
+      "exists": true,
+      "version": 0,
+      "rows": 300
+    },
+    "silver/documents": {
+      "exists": true,
+      "version": 8,
+      "rows": 43
+    },
+    "gold/account_facts": {
+      "exists": true,
+      "version": 5,
+      "rows": 200
+    },
+    "gold/region_summary": {
+      "exists": true,
+      "version": 5,
+      "rows": 8
+    },
+    "quarantine/cdc": {
+      "exists": false
+    },
+    "quarantine/contract": {
+      "exists": true,
+      "version": 3,
+      "rows": 4
+    }
+  },
+  "publication": {
+    "gold_version": 5,
+    "region_summary_version": 5,
+    "published_at": "2026-12-15T10:52:17.664Z",
+    "cdc_delay": 68.011,
+    "latest_source_change_at": "2026-12-15T10:51:09.653Z",
+    "bronze_version": 8,
+    "silver_versions": {
+      "accounts": 6,
+      "orders": 2,
+      "credit_requests": 0
+    },
+    "rows": 200,
+    "airflow_run_id": "scheduled__2026-12-15T10:51:00+00:00",
+    "definition": "confirmed_total_vnd = sum(amount_vnd) of orders with status confirmed or paid"
+  },
+  "documents": {
+    "collection": "docs",
+    "points": 57,
+    "documents": 43,
+    "embedded": 0,
+    "deleted_points": 1,
+    "chunk_chars": 350,
+    "silver_version": 8,
+    "bronze_version": 8,
+    "embedded_at": "2026-12-15T12:00:03.851Z",
+    "airflow_run_id": "scheduled__2026-12-15T11:55:00+00:00"
+  }
+}
