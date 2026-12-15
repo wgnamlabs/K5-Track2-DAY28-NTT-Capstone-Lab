@@ -289,17 +289,18 @@ def load(args, only_empty=False):
         "SELECT pg_advisory_xact_lock(28100);",
         "CREATE TABLE IF NOT EXISTS public.day28_seeded (singleton boolean PRIMARY KEY CHECK (singleton));",
     ]
-    if only_empty:
-        parts.extend([
-            "SELECT NOT EXISTS (SELECT FROM public.day28_seeded) AND "
-            "NOT EXISTS (SELECT FROM crm.accounts) AS should_seed \\gset",
-            "\\if :should_seed",
-        ])
     for name, table_rows in rows.items():
         table, columns = TABLES[name]
         parts.append(f"CREATE TEMP TABLE seed_{name} (LIKE {table}) ON COMMIT DROP;")
         parts.append(f"COPY seed_{name} ({', '.join(columns)}) FROM STDIN WITH (FORMAT csv, HEADER true);")
         parts.append(to_csv(name, table_rows).decode("utf-8") + "\\.")
+    if only_empty:
+        # psql must consume the COPY stream even when only the seed write is skipped.
+        parts.extend([
+            "SELECT NOT EXISTS (SELECT FROM public.day28_seeded) AND "
+            "NOT EXISTS (SELECT FROM crm.accounts) AS should_seed \\gset",
+            "\\if :should_seed",
+        ])
     # Children first for deletes, parents first for upserts. Rows outside the seed are
     # removed so the source equals the seed; CDC sees them as ordinary deletes.
     for name in ("credit_requests", "orders", "accounts"):
