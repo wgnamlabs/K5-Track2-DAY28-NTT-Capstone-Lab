@@ -2,11 +2,46 @@
 
 | Thành viên | Họ tên | MSSV | GitHub | Trách nhiệm chính |
 |---|---|---|---|---|
-| Bạn · tích hợp | _(điền)_ | _(điền)_ | _(điền)_ | Compose, LiteLLM/embedding, sandbox, quan sát, nghiệm thu và báo cáo |
-| Người 2 · Data | _(điền)_ | _(điền)_ | _(điền)_ | Seed, CDC, Airflow, Lakehouse, tài liệu và Qdrant |
-| Người 3 · Agent | _(điền)_ | _(điền)_ | _(điền)_ | JWT/RBAC, gateway MCP, A2A, hội thoại và duyệt người |
+| Người 1 · tích hợp | _Trần Quang Nam_ | _2A202603516_ | _wgnamlabs_ | Compose, LiteLLM/embedding, sandbox, quan sát, nghiệm thu và báo cáo |
+| Người 2 · Data | _Nguyễn Huy Thứ_ | _2A202603356_ | _Teddyy1101_ | Seed, CDC, Airflow, Lakehouse, tài liệu và Qdrant |
+| Người 3 · Agent | _Nguyễn Nho Trọng_ | _2A202603666_ | _trongbipbip_ | JWT/RBAC, gateway MCP, A2A, hội thoại và duyệt người |
 
-## Bạn · Platform, Observability và tích hợp
+## Hai thành viên bắt đầu sau khi clone
+
+Mỗi người chạy Docker Desktop hoặc Docker Engine ở chế độ Linux containers, có Docker Compose và Python 3.11+. Clone repo chung về máy của mình.
+
+```powershell
+git clone https://github.com/wgnamlabs/K5-Track2-DAY28-NTT-Capstone-Lab.git
+cd K5-Track2-DAY28-NTT-Capstone-Lab
+git fetch origin
+```
+
+**Tạo nhánh theo vai.** Sau khi [PR nền #1](https://github.com/wgnamlabs/K5-Track2-DAY28-NTT-Capstone-Lab/pull/1) merge, Thứ chạy `git switch -c feat/data origin/main`, Trọng chạy `git switch -c feat/agent origin/main`. Nếu bắt đầu khi PR đang review, thay `origin/main` bằng `origin/feat/platform-foundation` trong lệnh của mình. Khi mở PR công việc, chọn đích `main` sau khi PR nền đã merge.
+
+**Chạy nền trên nhánh vừa tạo.** Các lệnh dưới đây dùng được trong PowerShell. Nếu máy chỉ có lệnh `python3`, dùng lệnh đó thay `python`.
+
+```powershell
+docker compose version
+python --version
+python scripts/lab.py up
+python scripts/lab.py verify
+```
+
+`up` tự sinh `.env` riêng trên mỗi máy. Kiểm tra đạt khi Postgres có pgvector và WAL logical, Kafka phản hồi truy vấn topic, S3 có ba bucket và Qdrant từ chối truy cập ẩn danh. Bản nền và kiểm thử bằng fixture chạy được trước khi có key mô hình trong `.llm.env`. Đọc [hướng dẫn chạy nền](README.md#chạy-bản-nền) nếu cần xem cổng hoặc dừng service.
+
+### Thứ · việc đầu tiên trên `feat/data`
+
+1. Đọc [DATA-SPEC.md](docs/DATA-SPEC.md) và [CP2–CP3](guides/PHASES.md#cp2--dữ-liệu-và-cdc). Viết migration tạo `crm.accounts`, `erp.orders`, `erp.credit_requests` trong database `capstone`. Tạo publication sau khi có bảng; cấp quyền ghi yêu cầu hạn mức theo hợp đồng bên dưới.
+2. Viết seed xác định và lệnh nạp seed. Chạy hai lần với cùng seed để đối chiếu checksum. Gửi PR đầu gồm migration, seed, lệnh chạy và kết quả kiểm để Trọng nối MCP Data sớm. Đẩy nhánh bằng `git push -u origin feat/data`.
+3. Tiếp tục Debezium và pipeline. Mốc bàn giao CP2 là ba topic `vin.*` có dữ liệu snapshot và một lần sửa CRM tạo sự kiện CDC. Sau đó làm Bronze → Silver → Gold và luồng tài liệu.
+
+### Trọng · việc đầu tiên trên `feat/agent`
+
+1. Đọc [API-SPEC.md](docs/API-SPEC.md) và [pseudocode JWT/MCP](pseudocode/03-auth-mcp.md). Dựng khung `agent-api` và các MCP server. Bắt đầu với `/health`, đăng nhập và xác minh JWT/RBAC ở backend lẫn MCP. Dùng fixture theo hợp đồng để thử trong lúc Thứ làm schema và Pipeline.
+2. Kiểm trước hai tình huống bằng token thật do backend cấp. `viewer` đọc được CRM và bị từ chối khi gọi `read_erp` ở cả backend lẫn MCP trực tiếp. Gửi PR đầu gồm khung xác thực, MCP và lệnh kiểm. Đẩy nhánh bằng `git push -u origin feat/agent`.
+3. Khi Thứ bàn giao migration và seed, nối CRM/ERP thật. Khi có API Pipeline và tài liệu đã nạp, nối Gold/Qdrant rồi chạy lại các kiểm thử. Tiếp tục A2A, hội thoại và luồng duyệt theo CP4–CP5.
+
+## Người 1 · Platform, Observability và tích hợp
 
 - Giữ `compose.yaml`, `Makefile` và `scripts/lab.py`. Quản lý network, volume, healthcheck, cổng localhost và biến môi trường. Nhận đề xuất bổ sung service từ PR của hai bạn.
 - Hoàn thiện CP1. Kiểm PostgreSQL, Kafka, ba bucket S3, API key Qdrant, alias `llm`, embedding 384 chiều, metrics và virtual key có ngân sách trong LiteLLM.
