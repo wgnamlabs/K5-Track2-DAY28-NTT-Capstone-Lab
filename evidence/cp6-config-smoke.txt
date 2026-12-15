@@ -1,0 +1,11 @@
+CP6 configuration smoke test · 2026-12-15 UTC
+
+Docker Compose validation passed with the models, sandbox, observability and
+trace profiles enabled.
+Parsed five observability YAML files plus the Grafana dashboard JSON.
+Found 10 configured scrape jobs and 12 dashboard panels.
+Parsed all 22 PromQL expressions used by the SLO rules and dashboard.
+Redis accepted an authenticated ping and denied an unauthenticated ping.
+
+This checks the configuration and Redis authentication. For full CP6, verify
+live targets, panel data, alerts and Langfuse tool spans after integration.
