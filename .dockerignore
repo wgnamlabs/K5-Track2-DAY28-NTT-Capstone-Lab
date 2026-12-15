@@ -1,0 +1,14 @@
+.git
+.venv
+.venv/**
+.work
+.env
+*.env
+*.pem
+*.key
+models
+models/**
+__pycache__
+**/__pycache__
+*.pyc
+**/*.pyc
