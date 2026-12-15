@@ -1,0 +1,27 @@
+services:
+  vllm-embedding:
+    image: vin-day28/minilm-onnx:local
+    build: ./services/embedding
+    command: !reset null
+    mem_limit: 640m
+    shm_size: 64m
+    healthcheck:
+      start_period: 15s
+
+  litellm:
+    environment:
+      LLM_MODEL: ${DAY28_LOCAL_MODEL:-ollama_chat/qwen3.5:4b}
+      LLM_API_KEY: local-ollama
+      LLM_API_BASE: http://host.docker.internal:11434
+
+  pipeline:
+    environment:
+      EMBED_REVISION: minilm-onnx-avx2
+
+  agent-api:
+    environment:
+      LOCAL_OLLAMA: "1"
+
+  research-agent:
+    environment:
+      LOCAL_OLLAMA: "1"

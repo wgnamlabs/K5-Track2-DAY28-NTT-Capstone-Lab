@@ -78,7 +78,7 @@ class Lab:
     def tool(self, name, **arguments):
         return self.agent_call("/tools/call", {"tool": name, "args": arguments})["result"]
 
-    def verify_trace(self, thread, user="analyst"):
+    def verify_trace(self, thread, user="analyst", tools=()):
         token_claims = self.token(user).split(".")[1]
         token_claims += "=" * (-len(token_claims) % 4)
         subject = json.loads(base64.urlsafe_b64decode(token_claims))["sub"]
@@ -87,14 +87,22 @@ class Lab:
         if not user_key or not secret:
             raise RuntimeError("Missing local Langfuse credentials")
         basic = "Basic " + base64.b64encode(f"{user_key}:{secret}".encode()).decode()
-        url = self.langfuse + "/api/public/traces?" + urlencode({"sessionId": session, "limit": 25})
+        base = self.langfuse + "/api/public/traces"
+        url = base + "?" + urlencode({"sessionId": session, "limit": 25})
+        expected = {f"tool:{name}" for name in tools}
         for attempt in range(20):
             traces = self.request(url, authorization=basic)["data"]
-            if any(trace.get("name") == "agent-chat" and trace.get("sessionId") == session for trace in traces):
-                return
+            for trace in traces:
+                if trace.get("name") != "agent-chat" or trace.get("sessionId") != session:
+                    continue
+                if not expected:
+                    return
+                detail = self.request(f"{base}/{trace['id']}", authorization=basic)
+                if expected <= {item.get("name") for item in detail.get("observations", []) if isinstance(item, dict)}:
+                    return
             if attempt < 19:
                 time.sleep(2)
-        raise AssertionError("Langfuse did not receive agent-chat for the tested session")
+        raise AssertionError("Langfuse did not receive agent-chat with the expected tool spans")
 
     def verify_no_logged_secrets(self):
         result = subprocess.run(
@@ -145,4 +153,5 @@ def run():
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     sys.exit(run())

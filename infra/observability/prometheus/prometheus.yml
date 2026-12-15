@@ -9,20 +9,22 @@ scrape_configs:
   - job_name: prometheus
     static_configs: [{targets: ["127.0.0.1:9090"]}]
   - job_name: agent-api
-    static_configs: [{targets: ["agent-api:8080"]}]
+    static_configs: [{targets: ["agent-api:8101"]}]
   - job_name: litellm
     metrics_path: /metrics/
+    authorization:
+      credentials_file: /run/day28/litellm.key
     static_configs: [{targets: ["litellm:4000"]}]
   - job_name: mcp-data
-    static_configs: [{targets: ["mcp-data:8080"]}]
+    static_configs: [{targets: ["mcp-data:8100"]}]
   - job_name: mcp-knowledge
-    static_configs: [{targets: ["mcp-knowledge:8080"]}]
+    static_configs: [{targets: ["mcp-knowledge:8100"]}]
   - job_name: mcp-actions
-    static_configs: [{targets: ["mcp-actions:8080"]}]
+    static_configs: [{targets: ["mcp-actions:8100"]}]
   - job_name: pipeline
     static_configs: [{targets: ["pipeline:8080"]}]
   - job_name: research-agent
-    static_configs: [{targets: ["research-agent:8080"]}]
+    static_configs: [{targets: ["research-agent:8100"]}]
   - job_name: sandbox-runner
     static_configs: [{targets: ["sandbox-runner:8080"]}]
   - job_name: qdrant

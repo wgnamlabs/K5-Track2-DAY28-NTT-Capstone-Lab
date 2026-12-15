@@ -15,10 +15,12 @@ QDRANT_API_KEY = os.environ["QDRANT_API_KEY"]
 LITELLM_URL = os.environ.get("LITELLM_URL", "http://litellm:4000")
 LITELLM_API_KEY = os.environ.get("LITELLM_API_KEY", "")
 EMBED_MODEL = os.environ.get("EMBED_MODEL", "embed")
+EMBED_REVISION = os.environ.get("EMBED_REVISION", "minilm-fp32")
 EMBED_DIM = 384
 DOCUMENTS_DIR = os.environ.get("DOCUMENTS_DIR", "/data/documents")
 CONTRACT_FILE = os.environ.get("CONTRACT_FILE", "/data/contracts/silver.yaml")
 BRONZE_MAX_SECONDS = float(os.environ.get("BRONZE_MAX_SECONDS", "30"))
+BRONZE_MAX_ROWS = 10_000
 
 # Source topic -> (Silver table, id prefix). Debezium topic = vin.<schema>.<table>.
 SOURCES = {

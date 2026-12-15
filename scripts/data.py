@@ -281,10 +281,20 @@ def upsert_sql(name):
             f"ON CONFLICT (id) DO UPDATE SET {assignments}\nWHERE ({current}) IS DISTINCT FROM ({incoming});\n")
 
 
-def load(args):
+def load(args, only_empty=False):
     migrate()
     rows, manifest, _ = write_bundle(args.seed)
-    parts = ["BEGIN;"]
+    parts = [
+        "BEGIN;",
+        "SELECT pg_advisory_xact_lock(28100);",
+        "CREATE TABLE IF NOT EXISTS public.day28_seeded (singleton boolean PRIMARY KEY CHECK (singleton));",
+    ]
+    if only_empty:
+        parts.extend([
+            "SELECT NOT EXISTS (SELECT FROM public.day28_seeded) AND "
+            "NOT EXISTS (SELECT FROM crm.accounts) AS should_seed \\gset",
+            "\\if :should_seed",
+        ])
     for name, table_rows in rows.items():
         table, columns = TABLES[name]
         parts.append(f"CREATE TEMP TABLE seed_{name} (LIKE {table}) ON COMMIT DROP;")
@@ -297,7 +307,9 @@ def load(args):
         parts.append(f"\\echo delete {table}\nDELETE FROM {table} t WHERE NOT EXISTS (SELECT FROM seed_{name} s WHERE s.id = t.id);")
     for name in ("accounts", "orders", "credit_requests"):
         parts.append(f"\\echo upsert {TABLES[name][0]}\n" + upsert_sql(name))
-    parts.append("COMMIT;")
+    if only_empty:
+        parts += ["\\else", "\\echo Existing source data preserved.", "\\endif"]
+    parts += ["INSERT INTO public.day28_seeded VALUES (true) ON CONFLICT DO NOTHING;", "COMMIT;"]
     output = psql(script="\n".join(parts) + "\n")
     label = None
     for line in output.splitlines():
@@ -306,7 +318,10 @@ def load(args):
         elif label and line.startswith(("DELETE", "INSERT")):
             print(f"  {label}: {int(line.split()[-1])} rows changed")
             label = None
-    print(f"Loaded seed {args.seed} (bundle {manifest['bundle_sha256'][:16]}...).")
+    if "Existing source data preserved." in output:
+        print("Existing source data preserved.")
+    else:
+        print(f"Loaded seed {args.seed} (bundle {manifest['bundle_sha256'][:16]}...).")
 
 
 def checksum_sql(name):
@@ -443,28 +458,31 @@ def cdc_probe(args):
     before = topic_offsets().get("vin.crm.accounts", 0)
     started = time.monotonic()
     psql(query=f"UPDATE crm.accounts SET credit_vnd = {new_credit} WHERE id = '{account}'")
-    while topic_offsets().get("vin.crm.accounts", 0) <= before:
-        if time.monotonic() - started > 60:
-            raise RuntimeError("No CDC event within 60 s.")
-        time.sleep(0.5)
-    elapsed = time.monotonic() - started
-    key, event = read_event("vin.crm.accounts", before)
-    print(f"UPDATE crm.accounts SET credit_vnd = {new_credit} WHERE id = '{account}'  (was {credit})")
-    print(f"  event at offset {before}: key={json.dumps(key)} op={event['op']} "
-          f"credit_vnd -> {event['after']['credit_vnd']} updated_at={event['after']['updated_at']}")
-    print(f"  commit -> Debezium {event['ts_ms'] - event['source']['ts_ms']} ms; "
-          f"seen by this probe after {elapsed:.1f} s (includes polling via docker exec)")
-    if event["op"] != "u" or int(event["after"]["credit_vnd"]) != new_credit or key.get("id") != account:
-        raise RuntimeError("CDC event does not match the update.")
-    if not args.keep:
-        psql(query=f"UPDATE crm.accounts SET credit_vnd = {credit}, updated_at = '{updated_at}' WHERE id = '{account}'")
-        print(f"  restored {account} to the seed value (one more update event).")
+    try:
+        while topic_offsets().get("vin.crm.accounts", 0) <= before:
+            if time.monotonic() - started > 60:
+                raise RuntimeError("No CDC event within 60 s.")
+            time.sleep(0.5)
+        elapsed = time.monotonic() - started
+        key, event = read_event("vin.crm.accounts", before)
+        print(f"UPDATE crm.accounts SET credit_vnd = {new_credit} WHERE id = '{account}'  (was {credit})")
+        print(f"  event at offset {before}: key={json.dumps(key)} op={event['op']} "
+              f"credit_vnd -> {event['after']['credit_vnd']} updated_at={event['after']['updated_at']}")
+        print(f"  commit -> Debezium {event['ts_ms'] - event['source']['ts_ms']} ms; "
+              f"seen by this probe after {elapsed:.1f} s (includes polling via docker exec)")
+        if event["op"] != "u" or int(event["after"]["credit_vnd"]) != new_credit or key.get("id") != account:
+            raise RuntimeError("CDC event does not match the update.")
+    finally:
+        if not args.keep:
+            psql(query=f"UPDATE crm.accounts SET credit_vnd = {credit}, updated_at = '{updated_at}' WHERE id = '{account}'")
+            print(f"  restored {account} to the original value (one more update event).")
     print("CDC probe OK.")
 
 
 def main():
     actions = {"generate": generate, "determinism": determinism, "migrate": migrate, "load": load, "verify": verify,
-               "seed": lambda args: (load(args), verify(args)), "cdc": cdc, "cdc-probe": cdc_probe}
+               "seed": lambda args: (load(args), verify(args)), "bootstrap": lambda args: load(args, only_empty=True),
+               "cdc": cdc, "cdc-probe": cdc_probe}
     parser = argparse.ArgumentParser(description="Day 28 CP2 data tooling")
     parser.add_argument("action", choices=actions)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)

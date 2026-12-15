@@ -7,13 +7,26 @@ import os
 import re
 
 from mcp.server.fastmcp import Context, FastMCP
+from psycopg.errors import ForeignKeyViolation
 
+from approval import clean_reason, verify_approval
 from auth import bearer_claims, require_tool
 from database import connect_source
+from service_http import attach_status_routes
 
-mcp = FastMCP("day28-mcp-actions", host="0.0.0.0", port=int(os.getenv("MCP_PORT", "8100")))
+mcp = FastMCP("day28-mcp-actions", host="0.0.0.0", port=int(os.getenv("MCP_PORT", "8100")),
+              stateless_http=True, json_response=True)
+attach_status_routes(mcp)
 ACCOUNT_RE = re.compile(r"^C-[0-9]+$")
 KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{8,80}$")
+
+
+def replay_result(existing, account_id, requested_vnd, reason):
+    if (existing["account_id"] != account_id or existing["requested_vnd"] != requested_vnd
+            or clean_reason(existing["reason"]).casefold() != clean_reason(reason).casefold()):
+        raise ValueError("idempotency_key was already used for a different request")
+    return {"request_id": existing["id"], "status": existing["status"],
+            "created": False, "idempotent_replay": True}
 
 
 def create_request(account_id: str, requested_vnd: int, reason: str, idempotency_key: str) -> dict:
@@ -33,25 +46,17 @@ def create_request(account_id: str, requested_vnd: int, reason: str, idempotency
             "FROM erp.credit_requests WHERE idempotency_key = %s", (idempotency_key,)
         ).fetchone()
         if existing:
-            if (existing["account_id"], existing["requested_vnd"], existing["reason"]) != \
-                    (account_id, requested_vnd, reason.strip()):
-                raise ValueError("idempotency_key was already used for a different request")
-            return {"request_id": existing["id"], "status": existing["status"],
-                    "created": False, "idempotent_replay": True}
+            return replay_result(existing, account_id, requested_vnd, reason)
 
         # Keep IDs stable for the same key and find a free ID if a different key collides.
         for salt in range(100):
             number = int.from_bytes(hashlib.sha256(digest + bytes([salt])).digest()[:4], "big")
             request_id = f"R-{1_000_000 + number % 8_000_000_000}"
-            collision = conn.execute("SELECT idempotency_key FROM erp.credit_requests WHERE id = %s",
-                                     (request_id,)).fetchone()
-            if collision:
-                continue
             inserted = conn.execute(
                 "INSERT INTO erp.credit_requests "
                 "(id, account_id, requested_vnd, reason, status, idempotency_key) "
                 "VALUES (%s, %s, %s, %s, 'submitted', %s) "
-                "ON CONFLICT (idempotency_key) DO NOTHING RETURNING id, status",
+                "ON CONFLICT DO NOTHING RETURNING id, status",
                 (request_id, account_id, requested_vnd, reason.strip(), idempotency_key),
             ).fetchone()
             if inserted:
@@ -61,19 +66,9 @@ def create_request(account_id: str, requested_vnd: int, reason: str, idempotency
                 "SELECT id, status, account_id, requested_vnd, reason "
                 "FROM erp.credit_requests WHERE idempotency_key = %s", (idempotency_key,)
             ).fetchone()
-            if existing and (existing["account_id"], existing["requested_vnd"], existing["reason"]) == \
-                    (account_id, requested_vnd, reason.strip()):
-                return {"request_id": existing["id"], "status": existing["status"],
-                        "created": False, "idempotent_replay": True}
             if existing:
-                raise ValueError("idempotency_key was already used for a different request")
+                return replay_result(existing, account_id, requested_vnd, reason)
         raise RuntimeError("could not allocate an ERP request ID")
-
-
-@mcp.custom_route("/health", methods=["GET"])
-async def health(_):
-    from starlette.responses import JSONResponse
-    return JSONResponse({"status": "ok"})
 
 
 @mcp.tool()
@@ -82,9 +77,15 @@ def create_credit_request(account_id: str, requested_vnd: int, reason: str,
     """Create a credit request after human approval. analyst/admin only; never call before approval."""
     if ctx is None:
         raise ValueError("request context is required")
-    claims = bearer_claims(ctx.request_context.request.headers.get("authorization"))
+    headers = ctx.request_context.request.headers
+    claims = bearer_claims(headers.get("authorization"))
     require_tool(claims, "create_credit_request")
-    return create_request(account_id, requested_vnd, reason, idempotency_key)
+    verify_approval(headers.get("x-day28-approval"), claims["sub"],
+                    {"account_id": account_id, "requested_vnd": requested_vnd, "reason": reason}, idempotency_key)
+    try:
+        return create_request(account_id, requested_vnd, reason, idempotency_key)
+    except ForeignKeyViolation:
+        raise ValueError("account not found") from None
 
 
 if __name__ == "__main__":

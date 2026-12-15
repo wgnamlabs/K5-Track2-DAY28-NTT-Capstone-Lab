@@ -33,6 +33,12 @@ x-langfuse-dependencies: &langfuse-dependencies
   clickhouse:
     condition: service_healthy
 
+x-agent-image: &agent-image
+  image: vin-day28/agent:local
+  build:
+    context: .
+    dockerfile: services/agent/Dockerfile
+
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -128,6 +134,7 @@ services:
       connect:
         condition: service_healthy
     networks: [core-net]
+    mem_limit: 256m
     restart: "no"
 
   pipeline:
@@ -139,8 +146,8 @@ services:
       S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?Run python scripts/lab.py init-env}
       INGEST_DB_PASSWORD: ${INGEST_DB_PASSWORD:?Run python scripts/lab.py init-env}
       QDRANT_API_KEY: ${QDRANT_API_KEY:?Run python scripts/lab.py init-env}
-      # Replace with a budgeted LiteLLM virtual key for the pipeline when CP1 issues one.
-      LITELLM_API_KEY: ${PIPELINE_LITELLM_KEY:-${LITELLM_MASTER_KEY:?Run python scripts/lab.py init-env}}
+      LITELLM_API_KEY: ${PIPELINE_LITELLM_KEY:-}
+      EMBED_REVISION: minilm-fp32
     ports:
       - "127.0.0.1:28116:8080"
     volumes:
@@ -178,7 +185,7 @@ services:
       AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:?Run python scripts/lab.py init-env}@postgres:5432/airflow
       AIRFLOW__CORE__LOAD_EXAMPLES: "false"
       AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
-      AIRFLOW__CORE__PARALLELISM: "4"
+      AIRFLOW__CORE__PARALLELISM: "2"
       AIRFLOW__SCHEDULER__MIN_FILE_PROCESS_INTERVAL: "30"
       AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY:?Run python scripts/lab.py init-env}
       AIRFLOW__WEBSERVER__WORKERS: "2"
@@ -251,30 +258,45 @@ services:
       - qdrant-data:/qdrant/storage
     networks: [core-net]
     mem_limit: 1g
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/6333
+          printf 'GET /readyz HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3
+          read -r status <&3
+          [[ "$$status" == "HTTP/1.0 200 "* ]]
+      interval: 5s
+      timeout: 4s
+      retries: 15
 
   agent-api:
-    build:
-      context: .
-      dockerfile: services/agent/Dockerfile
+    <<: *agent-image
     command: ["uvicorn", "agent_api:app", "--host", "0.0.0.0", "--port", "8101"]
     environment:
       JWT_SECRET: ${JWT_SECRET:?Run python scripts/lab.py init-env}
+      APPROVAL_SECRET: ${APPROVAL_SECRET:-}
       ANALYST_PASSWORD: ${ANALYST_PASSWORD:?Set ANALYST_PASSWORD in .env}
       VIEWER_PASSWORD: ${VIEWER_PASSWORD:?Set VIEWER_PASSWORD in .env}
       STATE_DATABASE_URL: postgresql://agent_state:${AGENT_DB_PASSWORD:?Run python scripts/lab.py init-env}@postgres:5432/agent
       MCP_DATA_URL: http://mcp-data:8100/mcp
       MCP_KNOWLEDGE_URL: http://mcp-knowledge:8100/mcp
       MCP_ACTIONS_URL: http://mcp-actions:8100/mcp
-      MCP_GATEWAY_URL: ${MCP_GATEWAY_URL:-}
+      MCP_GATEWAY_URL: ${MCP_GATEWAY_URL-http://litellm:4000}
       LITELLM_URL: http://litellm:4000
-      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Run python scripts/lab.py init-env}
+      LITELLM_API_KEY: ${AGENT_LITELLM_KEY:-}
+      LANGFUSE_HOST: http://langfuse-web:3000
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
       SANDBOX_URL: http://sandbox-runner:8080
       SANDBOX_TOKEN: ${SANDBOX_TOKEN:?Run python scripts/lab.py init-env}
       A2A_URL: http://research-agent:8100
       A2A_TOKEN: ${A2A_TOKEN:?Run python scripts/lab.py init-env}
     ports:
       - "127.0.0.1:28101:8101"
-    networks: [core-net, agents-net, sandbox-net]
+    networks: [core-net, agents-net, sandbox-net, obs-net]
     mem_limit: 512m
     depends_on:
       postgres:
@@ -294,15 +316,13 @@ services:
       retries: 8
 
   mcp-data:
-    build:
-      context: .
-      dockerfile: services/agent/Dockerfile
+    <<: *agent-image
     command: ["python", "mcp_data.py"]
     environment:
       JWT_SECRET: ${JWT_SECRET:?Run python scripts/lab.py init-env}
       MCP_PORT: "8100"
       SOURCE_DATABASE_URL: postgresql://agent_app:${APP_DB_PASSWORD:?Run python scripts/lab.py init-env}@postgres:5432/capstone
-      PIPELINE_URL: http://pipeline:8000
+      PIPELINE_URL: http://pipeline:8080
       PIPELINE_TOKEN: ${PIPELINE_TOKEN:?Run python scripts/lab.py init-env}
     ports:
       - "127.0.0.1:28112:8100"
@@ -318,17 +338,15 @@ services:
       retries: 8
 
   mcp-knowledge:
-    build:
-      context: .
-      dockerfile: services/agent/Dockerfile
+    <<: *agent-image
     command: ["python", "mcp_knowledge.py"]
     environment:
       JWT_SECRET: ${JWT_SECRET:?Run python scripts/lab.py init-env}
       MCP_PORT: "8100"
-      QDRANT_URL: ${QDRANT_URL:-}
+      QDRANT_URL: http://qdrant:6333
       QDRANT_API_KEY: ${QDRANT_API_KEY:?Run python scripts/lab.py init-env}
       LITELLM_URL: http://litellm:4000
-      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Run python scripts/lab.py init-env}
+      LITELLM_API_KEY: ${KNOWLEDGE_LITELLM_KEY:-}
     ports:
       - "127.0.0.1:28113:8100"
     networks: [core-net, agents-net]
@@ -340,12 +358,11 @@ services:
       retries: 8
 
   mcp-actions:
-    build:
-      context: .
-      dockerfile: services/agent/Dockerfile
+    <<: *agent-image
     command: ["python", "mcp_actions.py"]
     environment:
       JWT_SECRET: ${JWT_SECRET:?Run python scripts/lab.py init-env}
+      APPROVAL_SECRET: ${APPROVAL_SECRET:-}
       MCP_PORT: "8100"
       SOURCE_DATABASE_URL: postgresql://agent_app:${APP_DB_PASSWORD:?Run python scripts/lab.py init-env}@postgres:5432/capstone
     ports:
@@ -362,18 +379,16 @@ services:
       retries: 8
 
   research-agent:
-    build:
-      context: .
-      dockerfile: services/agent/Dockerfile
+    <<: *agent-image
     command: ["uvicorn", "research_agent:app", "--host", "0.0.0.0", "--port", "8100"]
     environment:
       JWT_SECRET: ${JWT_SECRET:?Run python scripts/lab.py init-env}
       A2A_TOKEN: ${A2A_TOKEN:?Run python scripts/lab.py init-env}
       A2A_PUBLIC_URL: http://127.0.0.1:28111/
       MCP_KNOWLEDGE_URL: http://mcp-knowledge:8100/mcp
-      MCP_GATEWAY_URL: ${MCP_GATEWAY_URL:-}
+      MCP_GATEWAY_URL: ${MCP_GATEWAY_URL-http://litellm:4000}
       LITELLM_URL: http://litellm:4000
-      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Run python scripts/lab.py init-env}
+      LITELLM_API_KEY: ${RESEARCH_LITELLM_KEY:-}
     ports:
       - "127.0.0.1:28111:8100"
     networks: [agents-net]
@@ -479,6 +494,7 @@ services:
     volumes:
       - ./infra/observability/prometheus:/etc/prometheus:ro
       - ./.work/monitoring/qdrant.key:/run/day28/qdrant.key:ro
+      - ./.work/monitoring/litellm.key:/run/day28/litellm.key:ro
       - prometheus-data:/prometheus
     networks: [obs-net, agents-net, core-net, sandbox-net]
     mem_limit: 512m
@@ -549,6 +565,8 @@ services:
     profiles: [trace]
     environment:
       <<: *langfuse-env
+      HOSTNAME: "0.0.0.0"
+      NODE_OPTIONS: --max-old-space-size=1152
       LANGFUSE_INIT_ORG_ID: day28
       LANGFUSE_INIT_ORG_NAME: Day 28
       LANGFUSE_INIT_PROJECT_ID: capstone
@@ -564,7 +582,7 @@ services:
     mem_limit: 1536m
     depends_on: *langfuse-dependencies
     healthcheck:
-      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/public/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: [CMD, node, -e, "fetch('http://'+require('os').hostname()+':3000/api/public/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 5s
       timeout: 5s
       retries: 24
@@ -573,9 +591,17 @@ services:
   langfuse-worker:
     image: langfuse/langfuse-worker:3.227.1
     profiles: [trace]
-    environment: *langfuse-env
+    environment:
+      <<: *langfuse-env
+      NODE_OPTIONS: --max-old-space-size=768
     networks: [obs-net, core-net]
     mem_limit: 1g
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://'+require('os').hostname()+':3030/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
     depends_on:
       <<: *langfuse-dependencies
       langfuse-web:

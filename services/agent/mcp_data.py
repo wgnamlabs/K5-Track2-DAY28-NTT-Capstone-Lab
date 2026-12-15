@@ -1,4 +1,4 @@
-"""Fixture-backed MCP Data server; every tool verifies the caller JWT itself."""
+"""MCP Data reads Postgres and published Gold under the caller's role."""
 
 from __future__ import annotations
 
@@ -6,19 +6,14 @@ import os
 
 import httpx
 from mcp.server.fastmcp import Context, FastMCP
-from starlette.requests import Request
-from starlette.responses import JSONResponse
 
 from auth import bearer_claims, require_tool
 from database import connect_source, rows_as_dicts
-from fixtures import call_fixture_tool
+from service_http import attach_status_routes
 
-mcp = FastMCP("day28-mcp-data", host="0.0.0.0", port=int(os.getenv("MCP_PORT", "8100")))
-
-
-@mcp.custom_route("/health", methods=["GET"])
-async def health(_: Request) -> JSONResponse:
-    return JSONResponse({"status": "ok"})
+mcp = FastMCP("day28-mcp-data", host="0.0.0.0", port=int(os.getenv("MCP_PORT", "8100")),
+              stateless_http=True, json_response=True)
+attach_status_routes(mcp)
 
 
 def _authorize(ctx: Context, tool: str) -> None:
@@ -28,13 +23,6 @@ def _authorize(ctx: Context, tool: str) -> None:
 
 
 def _read_crm(account_id: str | None, region: str | None, segment: str | None, limit: int) -> dict:
-    if not os.getenv("SOURCE_DATABASE_URL"):
-        result = call_fixture_tool("read_crm", {"account_id": account_id, "limit": limit})
-        result["rows"] = [row for row in result["rows"]
-                          if (region is None or row["region"] == region)
-                          and (segment is None or row["segment"] == segment)]
-        result["count"] = len(result["rows"])
-        return result
     where, values = [], []
     if account_id:
         where.append("id = %s")
@@ -55,11 +43,6 @@ def _read_crm(account_id: str | None, region: str | None, segment: str | None, l
 
 
 def _read_erp(account_id: str | None, kind: str, status: str | None, limit: int) -> dict:
-    if not os.getenv("SOURCE_DATABASE_URL"):
-        result = call_fixture_tool("read_erp", {"account_id": account_id, "kind": kind, "limit": limit})
-        result["rows"] = [row for row in result["rows"] if status is None or row["status"] == status]
-        result["count"] = len(result["rows"])
-        return result
     table = {"orders": "erp.orders", "credit_requests": "erp.credit_requests"}.get(kind)
     if not table:
         raise ValueError("kind must be orders or credit_requests")
@@ -81,30 +64,31 @@ def _read_erp(account_id: str | None, kind: str, status: str | None, limit: int)
 
 
 def _pipeline_get(path: str, params: dict | None = None) -> dict:
-    base = os.getenv("PIPELINE_URL", "http://pipeline:8000").rstrip("/")
+    base = os.getenv("PIPELINE_URL", "http://pipeline:8080").rstrip("/")
     token = os.getenv("PIPELINE_TOKEN", "")
     response = httpx.get(f"{base}{path}", params=params,
                          headers={"Authorization": f"Bearer {token}"}, timeout=10)
+    if response.status_code == 404:
+        raise ValueError("published data not found")
     response.raise_for_status()
     return response.json()
 
 
 @mcp.tool()
 def describe_dataset(name: str | None = None, ctx: Context | None = None) -> dict:
-    """Describe available CRM and ERP fixture datasets; requires a valid user JWT."""
+    """Describe internal data sources and published dataset names."""
     if ctx is None:
         raise ValueError("request context is required")
     _authorize(ctx, "describe_dataset")
-    result = call_fixture_tool("describe_dataset")
-    if name:
-        result["datasets"] = [item for item in result["datasets"] if name in item]
-    return result
+    datasets = ["crm.accounts", "erp.orders", "erp.credit_requests", "gold.account_facts",
+                "gold.region_summary", "qdrant.docs"]
+    return {"datasets": [dataset for dataset in datasets if name is None or name in dataset]}
 
 
 @mcp.tool()
 def read_crm(account_id: str | None = None, region: str | None = None, segment: str | None = None,
              limit: int = 50, ctx: Context | None = None) -> dict:
-    """Read CRM customer accounts. viewer, analyst, admin; fixture until CP2 migration."""
+    """Read CRM customer accounts with key, name, region, segment and credit in VND."""
     if ctx is None:
         raise ValueError("request context is required")
     _authorize(ctx, "read_crm")

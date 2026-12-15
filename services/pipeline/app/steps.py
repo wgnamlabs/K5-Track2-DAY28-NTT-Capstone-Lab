@@ -30,6 +30,8 @@ QUARANTINE_CDC_SCHEMA = pa.schema([
 ])
 OPS = {"c", "u", "d", "r"}
 SILVER_STATE = "state/silver.json"
+GOLD_STATE = "state/gold.json"
+DATASETS = ("accounts", "orders", "credit_requests")
 FACT_COLUMNS = ("account_id", "display_name", "region", "segment", "status", "credit_vnd",
                 "confirmed_orders", "confirmed_total_vnd", "open_requests")
 
@@ -119,8 +121,9 @@ def check_envelope(topic, raw_key, raw_value):
     after = value.get("after")
     if op != "d" and (not isinstance(after, dict) or after.get("id") != key_id):
         return None, "after.id does not match the key"
-    source_ms = (value.get("source") or {}).get("ts_ms", value.get("ts_ms"))
-    if not isinstance(source_ms, int):
+    source = value.get("source") or {}
+    source_ms = source.get("ts_ms", value.get("ts_ms")) if isinstance(source, dict) else None
+    if type(source_ms) is not int:
         return None, "missing source.ts_ms"
     after_json = None if after is None else json.dumps(after, ensure_ascii=False, sort_keys=True)
     return {"key_id": key_id, "op": op, "after_json": after_json, "source_ms": source_ms}, None
@@ -142,8 +145,8 @@ def consume(done):
             for partition in info.partitions:
                 low, high = consumer.get_watermark_offsets(TopicPartition(topic, partition), timeout=10)
                 start = done.get((topic, partition), -1) + 1
-                if start > high:  # the topic was recreated (fresh Kafka volume): read it again
-                    start = low
+                if start > high:
+                    raise StepConflict(f"Kafka offset reset for {topic}:{partition}; Kafka and lake volumes differ.")
                 start = max(start, low)
                 if start < high:
                     targets[(topic, partition)] = high
@@ -152,7 +155,7 @@ def consume(done):
             return records
         consumer.assign(assignment)
         deadline = time.monotonic() + settings.BRONZE_MAX_SECONDS
-        while targets and time.monotonic() < deadline:
+        while targets and len(records) < settings.BRONZE_MAX_ROWS and time.monotonic() < deadline:
             message = consumer.poll(1.0)
             if message is None:
                 continue
@@ -240,10 +243,11 @@ def require_contract(step, datasets):
         raise StepConflict(f"The latest {step} report did not pass; nothing is published until the source is fixed.")
     if any(report["silver_versions"].get(name) != version for name, version in current.items()):
         raise StepConflict(f"Silver changed after the last {step}; run {step} again.")
+    return current
 
 
 def gold(run_id):
-    require_contract("contract", ("accounts", "orders", "credit_requests"))
+    silver_versions = require_contract("contract", DATASETS)
     connection = duck()
     for name in ("accounts", "orders", "credit_requests"):
         connection.register(name, lake.read(f"silver/{name}"))
@@ -256,8 +260,15 @@ def gold(run_id):
         lake.write(settings.GOLD_FACTS, facts, "overwrite")
         lake.write(settings.GOLD_REGIONS, regions, "overwrite")
     gold_version = lake.version(settings.GOLD_FACTS)
+    region_version = lake.version(settings.GOLD_REGIONS)
+    lake.put_json(GOLD_STATE, {
+        "gold_version": gold_version,
+        "region_summary_version": region_version,
+        "silver_versions": silver_versions,
+        "bronze_version": (lake.get_json(SILVER_STATE) or {}).get("bronze_version"),
+    })
     outputs = [lake_output(settings.GOLD_FACTS, facts.num_rows, gold_version),
-               lake_output(settings.GOLD_REGIONS, regions.num_rows, lake.version(settings.GOLD_REGIONS))]
+               lake_output(settings.GOLD_REGIONS, regions.num_rows, region_version)]
     return {"changed": changed, "gold_version": gold_version, "rows": facts.num_rows,
             "regions": regions.num_rows,
             "_lineage": {"inputs": ["silver/accounts", "silver/orders", "silver/credit_requests"],
@@ -271,11 +282,13 @@ def lake_output(path, rows, version):
 # ---------------------------------------------------------------- publish
 
 def publish(run_id):
-    gold_version = lake.version(settings.GOLD_FACTS)
-    if gold_version is None:
-        raise StepConflict("gold/account_facts does not exist; run gold first.")
-    previous = lake.get_json(settings.MANIFEST) or {}
+    silver_versions = require_contract("contract", DATASETS)
+    gold_state = lake.get_json(GOLD_STATE)
     bronze_version = (lake.get_json(SILVER_STATE) or {}).get("bronze_version")
+    if not gold_state or gold_state["silver_versions"] != silver_versions or gold_state["bronze_version"] != bronze_version:
+        raise StepConflict("The current Silver snapshot has not been built into Gold; run gold first.")
+    gold_version = gold_state["gold_version"]
+    previous = lake.get_json(settings.MANIFEST) or {}
     if previous.get("gold_version") == gold_version and previous.get("bronze_version") == bronze_version:
         # Nothing new since the last publish: keep published_at and cdc_delay as they were.
         return {"changed": False, "gold_version": gold_version, "published_at": previous["published_at"],
@@ -306,12 +319,12 @@ def publish(run_id):
     cdc_delay = round(max(0.0, (published - latest_source_ms) / 1000), 3) if latest_source_ms else None
     manifest = {
         "gold_version": gold_version,
-        "region_summary_version": lake.version(settings.GOLD_REGIONS),
+        "region_summary_version": gold_state["region_summary_version"],
         "published_at": iso(published),
         "cdc_delay": cdc_delay,
         "latest_source_change_at": iso(latest_source_ms) if latest_source_ms else None,
         "bronze_version": bronze_version,
-        "silver_versions": {name: lake.version(f"silver/{name}") for name in ("accounts", "orders", "credit_requests")},
+        "silver_versions": silver_versions,
         "rows": len(facts),
         "airflow_run_id": run_id,
         "definition": "confirmed_total_vnd = sum(amount_vnd) of orders with status confirmed or paid",

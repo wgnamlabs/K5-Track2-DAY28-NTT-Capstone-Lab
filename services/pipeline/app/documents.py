@@ -67,13 +67,15 @@ def qdrant_points():
         return None
     points, offset = {}, None
     while True:
-        body = {"limit": 256, "with_payload": ["doc_id", "revision"], "with_vector": False}
+        body = {"limit": 256, "with_payload": ["doc_id", "revision", "embedding_revision"], "with_vector": False}
         if offset is not None:
             body["offset"] = offset
         result = qdrant("POST", f"/collections/{COLLECTION}/points/scroll", json=body)["result"]
         for point in result["points"]:
-            ids, _ = points.get(point["payload"].get("doc_id"), ([], None))
-            points[point["payload"].get("doc_id")] = (ids + [point["id"]], point["payload"].get("revision"))
+            payload = point["payload"]
+            ids, revisions = points.setdefault(payload.get("doc_id"), ([], set()))
+            ids.append(point["id"])
+            revisions.add((payload.get("revision"), payload.get("embedding_revision")))
         offset = result.get("next_page_offset")
         if offset is None:
             return points
@@ -102,6 +104,7 @@ def docs_bronze(run_id):
     live = sum(1 for row in bronze_state().values() if row["op"] == "upsert")
     # Not yet embedded, or Qdrant lost its points (fresh volume): keep the DAG going.
     pending = bronze_version is not None and (embedded.get("bronze_version") != bronze_version
+                                              or embedded.get("embedding_revision") != settings.EMBED_REVISION
                                               or points is None or len(points) != live)
     return {"changed": bool(rows) or pending, "rows": len(rows), "documents": len(documents),
             "bronze_version": bronze_version, "pending_embed": pending,
@@ -136,6 +139,8 @@ def embed(texts):
                               json={"model": settings.EMBED_MODEL, "input": texts[start:start + BATCH]})
         response.raise_for_status()
         data = sorted(response.json()["data"], key=lambda item: item["index"])
+        if len(data) != len(texts[start:start + BATCH]):
+            raise RuntimeError("Embedding server returned a different number of vectors than requested")
         for item in data:
             if len(item["embedding"]) != settings.EMBED_DIM:
                 raise RuntimeError(f"embed returned {len(item['embedding'])} dimensions, expected {settings.EMBED_DIM}")
@@ -174,29 +179,31 @@ def docs_embed(run_id):
     ensure_collection()
     existing = qdrant_points() or {}
     # Re-embed when the revision changed or the chunking differs (e.g. points from an older layout).
-    stale = [document for document in documents
-             if existing.get(document["id"], ([], None))[1] != document["revision"]
-             or set(existing.get(document["id"], ([], None))[0])
-             != {point_id(document["id"], index) for index in range(len(chunks(document)))}]
-    current = {document["id"] for document in documents}
-    # Old chunks of changed documents and every chunk of removed documents go first.
-    removed = [pid for doc_id, (pids, _) in existing.items()
-               if doc_id not in current or doc_id in {document["id"] for document in stale} for pid in pids]
-    if removed:
-        qdrant("POST", f"/collections/{COLLECTION}/points/delete?wait=true", json={"points": removed})
+    stale, current_ids = [], set()
+    for document in documents:
+        expected = {point_id(document["id"], index) for index in range(len(chunks(document)))}
+        current_ids.update(expected)
+        ids, revisions = existing.get(document["id"], ([], set()))
+        if set(ids) != expected or revisions != {(document["revision"], settings.EMBED_REVISION)}:
+            stale.append(document)
+    removed = [pid for pids, _ in existing.values() for pid in pids if pid not in current_ids]
     if stale:
         pieces = [(document, index, text) for document in stale for index, text in enumerate(chunks(document))]
         vectors = embed([text for _, _, text in pieces])
         points = [{"id": point_id(document["id"], index), "vector": vector,
                    "payload": {"doc_id": document["id"], "chunk": index, "chunk_text": text,
+                               "embedding_revision": settings.EMBED_REVISION,
                                **{key: document[key] for key in
                                   ("title", "category", "min_role", "content", "revision")}}}
                   for (document, index, text), vector in zip(pieces, vectors)]
         for start in range(0, len(points), 64):
             qdrant("PUT", f"/collections/{COLLECTION}/points?wait=true", json={"points": points[start:start + 64]})
+    if removed:
+        qdrant("POST", f"/collections/{COLLECTION}/points/delete?wait=true", json={"points": removed})
     count = qdrant("POST", f"/collections/{COLLECTION}/points/count", json={"exact": True})["result"]["count"]
     manifest = {"collection": COLLECTION, "points": count, "documents": len(documents),
                 "embedded": len(stale), "deleted_points": len(removed), "chunk_chars": CHUNK_CHARS,
+                "embedding_revision": settings.EMBED_REVISION,
                 "silver_version": lake.version(settings.SILVER_DOCUMENTS),
                 "bronze_version": (lake.get_json(STATE) or {}).get("bronze_version"),
                 "embedded_at": iso(now_ms()), "airflow_run_id": run_id}

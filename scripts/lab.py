@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from uuid import uuid4
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -20,6 +21,11 @@ BUCKETS = ("lake", "artifacts", "langfuse")
 MODEL = "paraphrase-multilingual-MiniLM-L12-v2"
 REVISION = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
 WEIGHTS_SHA256 = "eaa086f0ffee582aeb45b36e34cdd1fe2d6de2bef61f8a559a1bbc9bd955917b"
+ONNX_SOURCE = "onnx/model_quint8_avx2.onnx"
+ONNX_NAME = "model-quint8-avx2.onnx"
+ONNX_SHA256 = "98a01d88b7de996cdea58c32ca71208c09968d143798814b2ea09d3439dc334f"
+KEYS_FILE = ROOT / ".work" / "litellm-keys.env"
+PROFILES = ("--profile", "models", "--profile", "observability", "--profile", "trace")
 MODEL_FILES = (
     "1_Pooling/config.json",
     "config.json",
@@ -76,13 +82,19 @@ def init_env():
 
 
 def compose(*args, capture=False):
+    files = ["-f", "compose.yaml", "-f", "compose.local.yaml"] if local_mode() else []
     return subprocess.run(
-        ["docker", "compose", *args],
+        ["docker", "compose", *files, *args],
         cwd=ROOT,
+        env=read_env(KEYS_FILE) | os.environ,
         check=True,
         stdout=subprocess.PIPE if capture else None,
         text=capture,
     )
+
+
+def local_mode():
+    return os.getenv("DAY28_LOCAL") == "1"
 
 
 def verify_qdrant():
@@ -148,7 +160,7 @@ def verify_core():
     verify_qdrant()
 
 
-def up():
+def core_up():
     init_env()
     compose("up", "-d", "--wait", "--wait-timeout", "180", *CORE)
     minio_buckets("create")
@@ -157,44 +169,94 @@ def up():
 
 def models():
     model_dir = ROOT / "models" / MODEL
-    for name in MODEL_FILES:
+    sources = {"tokenizer.json": "tokenizer.json", ONNX_NAME: ONNX_SOURCE} if local_mode() else {
+        name: name for name in MODEL_FILES
+    }
+    checksums = {ONNX_NAME: ONNX_SHA256, "model.safetensors": WEIGHTS_SHA256}
+    for name, source in sources.items():
         target = model_dir / name
+        expected = checksums.get(name)
         if target.is_file() and target.stat().st_size > 0:
-            if name == "model.safetensors":
-                verify_weights(target)
+            if expected:
+                verify_weights(target, expected)
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        url = f"https://huggingface.co/sentence-transformers/{MODEL}/resolve/{REVISION}/{name}?download=true"
+        url = f"https://huggingface.co/sentence-transformers/{MODEL}/resolve/{REVISION}/{source}?download=true"
         print(f"Downloading {name}...", flush=True)
         with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temporary:
             temporary_path = Path(temporary.name)
         try:
             with urlopen(url, timeout=120) as response, temporary_path.open("wb") as output:
                 shutil.copyfileobj(response, output)
-            if name == "model.safetensors":
-                verify_weights(temporary_path)
+            if expected:
+                verify_weights(temporary_path, expected)
             temporary_path.replace(target)
         finally:
             temporary_path.unlink(missing_ok=True)
     print(f"Model available in models/{MODEL}.", flush=True)
 
 
-def verify_weights(path):
+def verify_weights(path, expected):
     with path.open("rb") as weights:
         digest = hashlib.file_digest(weights, "sha256").hexdigest()
-    if digest != WEIGHTS_SHA256:
+    if digest != expected:
         raise RuntimeError(f"Embedding model checksum mismatch at {path.name}.")
 
 
-def model_up():
+def check_model_config():
+    if local_mode():
+        with urlopen("http://127.0.0.1:11434/api/tags", timeout=5) as response:
+            names = {item["name"] for item in json.load(response)["models"]}
+        model = os.getenv("DAY28_LOCAL_MODEL", "ollama_chat/qwen3.5:4b").partition("/")[2]
+        if model not in names:
+            raise RuntimeError(f"Local Ollama model {model} is not installed. Run ollama pull {model} first.")
+        return
     llm = read_env(ROOT / ".llm.env")
     if not llm.get("LLM_API_KEY") or "/" not in llm.get("LLM_MODEL", ""):
         raise RuntimeError("Set LLM_API_KEY and LLM_MODEL=provider/model in .llm.env first.")
     if os.name != "nt":
         (ROOT / ".llm.env").chmod(0o600)
+
+
+def model_up():
+    check_model_config()
     init_env()
     models()
-    compose("--profile", "models", "up", "-d", "--wait", "--wait-timeout", "420", "litellm")
+    compose("--profile", "models", "up", "-d", "--build", "--wait", "--wait-timeout", "420", "litellm")
+
+
+def bootstrap_pipeline():
+    token = os.environ.get("PIPELINE_TOKEN", read_env(ROOT / ".env").get("PIPELINE_TOKEN", ""))
+    base = "http://127.0.0.1:28116"
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    payload = json.dumps({"airflow_run_id": f"bootstrap-{uuid4().hex}"}).encode()
+    for chain in (
+        ("bronze", "silver", "contract", "gold", "publish"),
+        ("docs_bronze", "docs_silver", "docs_contract", "docs_embed"),
+    ):
+        for index, step in enumerate(chain):
+            with urlopen(Request(f"{base}/steps/{step}", data=payload, headers=headers), timeout=240) as response:
+                result = json.load(response)
+            if index == 0 and not result["changed"]:
+                break
+    print("Pipeline: Gold publication and policy index ready.", flush=True)
+
+
+def up():
+    check_model_config()
+    core_up()
+    subprocess.run([sys.executable, "scripts/data.py", "bootstrap"], cwd=ROOT, check=True)
+    subprocess.run([sys.executable, "scripts/data.py", "cdc"], cwd=ROOT, check=True)
+    trace_up()
+    model_up()
+    model_keys()
+    compose("up", "-d", "--build", "--wait", "--wait-timeout", "180", "pipeline")
+    bootstrap_pipeline()
+    sandbox_up()
+    compose("build", "agent-api")
+    compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "300", "agent-api", "research-agent", "airflow")
+    observe_up()
+    verify_observe(wait_seconds=45)
 
 
 def sandbox_up():
@@ -206,7 +268,7 @@ def sandbox_up():
     )
     if local.returncode:
         subprocess.run(["docker", "pull", image], cwd=ROOT, check=True)
-    compose("--profile", "sandbox", "up", "-d", "--build", "--wait", "sandbox-runner")
+    compose("up", "-d", "--build", "--wait", "sandbox-runner")
 
 
 def verify_sandbox():
@@ -222,11 +284,18 @@ def verify_sandbox():
 def observe_up():
     init_env()
     values = read_env(ROOT / ".env")
-    key = os.environ.get("QDRANT_API_KEY", values["QDRANT_API_KEY"])
-    key_file = ROOT / ".work" / "monitoring" / "qdrant.key"
-    key_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    key_file.write_text(key, encoding="utf-8")
-    key_file.chmod(0o644)  # The default Prometheus container UID reads this mounted file.
+    monitoring_key = (read_env(KEYS_FILE) | os.environ).get("MONITORING_LITELLM_KEY")
+    if not monitoring_key:
+        raise RuntimeError("Start LiteLLM and run model-keys before observe-up.")
+    directory = ROOT / ".work" / "monitoring"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for name, value in {
+        "qdrant.key": os.environ.get("QDRANT_API_KEY", values["QDRANT_API_KEY"]),
+        "litellm.key": monitoring_key,
+    }.items():
+        key_file = directory / name
+        key_file.write_text(value, encoding="utf-8")
+        key_file.chmod(0o644)  # The default Prometheus container UID reads the mounted file.
     compose("--profile", "observability", "up", "-d", "--wait", "prometheus", "grafana")
 
 
@@ -237,10 +306,15 @@ def trace_up():
     compose("--profile", "trace", "up", "-d", "--wait", "--wait-timeout", "240", "langfuse-web", "langfuse-worker")
 
 
-def verify_observe():
-    with urlopen("http://127.0.0.1:28106/api/v1/targets?state=active", timeout=10) as response:
-        targets = json.load(response)["data"]["activeTargets"]
-    healthy = sum(target["health"] == "up" for target in targets)
+def verify_observe(wait_seconds=0):
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        with urlopen("http://127.0.0.1:28106/api/v1/targets?state=active", timeout=10) as response:
+            targets = json.load(response)["data"]["activeTargets"]
+        healthy = sum(target["health"] == "up" for target in targets)
+        if healthy == len(targets) == 10 or time.monotonic() >= deadline:
+            break
+        time.sleep(2)
     down = ", ".join(target["labels"]["job"] for target in targets if target["health"] != "up")
     print(f"Prometheus: {healthy}/{len(targets)} targets up.", flush=True)
     if down:
@@ -264,8 +338,7 @@ def verify_observe():
 
 
 def platform_status(action):
-    profiles = ("--profile", "models", "--profile", "sandbox", "--profile", "observability", "--profile", "trace")
-    compose(*profiles, *action)
+    compose(*PROFILES, *action)
 
 
 def verify_models():
@@ -312,25 +385,28 @@ def model_keys():
     master = os.environ.get("LITELLM_MASTER_KEY", read_env(ROOT / ".env").get("LITELLM_MASTER_KEY"))
     if not master:
         raise RuntimeError("LITELLM_MASTER_KEY is required. Run init-env first.")
-    target = ROOT / ".work" / "litellm-keys.env"
+    target = KEYS_FILE
     target.parent.mkdir(exist_ok=True)
     keys = read_env(target)
     services = {
-        "AGENT_LITELLM_KEY": ("agent-api", ["llm", "embed"], 1.0),
-        "RESEARCH_LITELLM_KEY": ("research-agent", ["llm"], 0.5),
-        "PIPELINE_LITELLM_KEY": ("pipeline", ["embed"], 0.1),
-        "KNOWLEDGE_LITELLM_KEY": ("mcp-knowledge", ["embed"], 0.1),
+        "AGENT_LITELLM_KEY": ({"key_alias": "agent-api", "models": ["llm", "embed"], "max_budget": 1.0}, "/key/info"),
+        "RESEARCH_LITELLM_KEY": ({"key_alias": "research-agent", "models": ["llm"], "max_budget": 0.5}, "/key/info"),
+        "PIPELINE_LITELLM_KEY": ({"key_alias": "pipeline", "models": ["embed"], "max_budget": 0.1}, "/key/info"),
+        "KNOWLEDGE_LITELLM_KEY": ({"key_alias": "mcp-knowledge", "models": ["embed"], "max_budget": 0.1}, "/key/info"),
+        "MONITORING_LITELLM_KEY": ({
+            "key_alias": "prometheus", "models": [], "max_budget": 0,
+            "allowed_routes": ["/metrics", "/metrics/", "/key/info"],
+        }, "/metrics/"),
     }
-    for variable, (alias, allowed, budget) in services.items():
+    for variable, (payload, endpoint) in services.items():
         if variable in keys:
             try:
-                check = Request(base + "/key/info", headers={"Authorization": "Bearer " + keys[variable]})
+                check = Request(base + endpoint, headers={"Authorization": "Bearer " + keys[variable]})
                 with urlopen(check, timeout=10):
                     continue
             except HTTPError as error:
                 if error.code not in (401, 403, 404):
                     raise
-        payload = {"key_alias": alias, "models": allowed, "max_budget": budget}
         headers = {"Authorization": "Bearer " + master, "Content-Type": "application/json"}
         request = Request(base + "/key/generate", data=json.dumps(payload).encode(), headers=headers)
         with urlopen(request, timeout=15) as response:
@@ -356,6 +432,7 @@ def main():
     actions = {
         "init-env": init_env,
         "up": up,
+        "core-up": core_up,
         "verify": verify_core,
         "models": models,
         "model-up": model_up,
@@ -370,9 +447,12 @@ def main():
         "stop": lambda: platform_status(["stop"]),
         "status": lambda: platform_status(["ps", "-a"]),
     }
-    parser = argparse.ArgumentParser(description="Day 28 lab foundation")
+    parser = argparse.ArgumentParser(description="Day 28 lab operations")
     parser.add_argument("action", choices=actions)
+    parser.add_argument("--local", action="store_true", help="use host Ollama and the CPU ONNX embedding profile")
     args = parser.parse_args()
+    if args.local:
+        os.environ["DAY28_LOCAL"] = "1"
     try:
         actions[args.action]()
     except subprocess.CalledProcessError as error:

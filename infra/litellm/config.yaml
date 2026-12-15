@@ -3,6 +3,7 @@ model_list:
     litellm_params:
       model: os.environ/LLM_MODEL
       api_key: os.environ/LLM_API_KEY
+      api_base: os.environ/LLM_API_BASE
   - model_name: embed
     litellm_params:
       model: openai/embed
@@ -26,15 +27,18 @@ mcp_servers:
   data:
     url: http://mcp-data:8100/mcp
     transport: http
+    allow_all_keys: true
     extra_headers: [authorization]
     description: CRM, ERP, Gold, and lineage data tools
   knowledge:
     url: http://mcp-knowledge:8100/mcp
     transport: http
+    allow_all_keys: true
     extra_headers: [authorization]
     description: Role-filtered policy document search
   actions:
     url: http://mcp-actions:8100/mcp
     transport: http
-    extra_headers: [authorization]
+    allow_all_keys: true
+    extra_headers: [authorization, x-day28-approval]
     description: Approved ERP credit request writes

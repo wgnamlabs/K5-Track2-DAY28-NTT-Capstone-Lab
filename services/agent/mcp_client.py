@@ -21,7 +21,7 @@ TOOL_SERVER = {
 }
 
 
-async def call_tool(tool: str, args: dict, token: str) -> dict:
+async def call_tool(tool: str, args: dict, token: str, approval: str | None = None) -> dict:
     server = TOOL_SERVER.get(tool)
     if not server:
         raise KeyError(tool)
@@ -29,7 +29,8 @@ async def call_tool(tool: str, args: dict, token: str) -> dict:
     if gateway:
         url = f"{gateway}/{server}/mcp"
         headers = {
-            "Authorization": f"Bearer {os.getenv('LITELLM_MASTER_KEY', '')}",
+            "x-litellm-api-key": f"Bearer {os.environ['LITELLM_API_KEY']}",
+            "Authorization": f"Bearer {token}",
             f"x-mcp-{server}-authorization": f"Bearer {token}",
         }
         remote_tool = f"{server}-{tool}"
@@ -37,6 +38,10 @@ async def call_tool(tool: str, args: dict, token: str) -> dict:
         url = URLS[server]
         headers = {"Authorization": f"Bearer {token}"}
         remote_tool = tool
+    if approval:
+        headers["x-day28-approval"] = approval
+        if gateway:
+            headers[f"x-mcp-{server}-x-day28-approval"] = approval
     async with streamablehttp_client(url, headers=headers,
                                     terminate_on_close=False) as (read, write, _):
         async with ClientSession(read, write) as session:
