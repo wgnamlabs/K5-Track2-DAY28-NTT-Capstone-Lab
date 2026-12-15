@@ -6,6 +6,8 @@
     python scripts/data.py load [--seed N]         migrate, then make the source tables equal the seed
     python scripts/data.py verify [--seed N]       compare Postgres with the seed, check grants and publication
     python scripts/data.py seed [--seed N]         migrate + load + verify
+    python scripts/data.py cdc                     start connect, register vin-cdc, wait for the snapshot
+    python scripts/data.py cdc-probe [--keep]      update one credit_vnd and time the CDC event
 
 The same seed always yields the same bytes. Only the seed decides values; IDs follow
 fixed patterns (C-1001..., O-200001..., R-500001...) so downstream code must not
@@ -21,6 +23,7 @@ import random
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -373,16 +376,103 @@ def verify(args):
     print(f"Verify OK: Postgres equals seed {args.seed}, publication day28_publication covers 3 tables, grants least-privilege.")
 
 
+CDC_TOPICS = {"vin.crm.accounts": "crm.accounts", "vin.erp.orders": "erp.orders",
+              "vin.erp.credit_requests": "erp.credit_requests"}
+
+
+def docker_compose(*args, timeout=None):
+    result = subprocess.run(["docker", "compose", *args], cwd=ROOT, capture_output=True, timeout=timeout)
+    if result.returncode != 0:
+        raise RuntimeError(f"docker compose {args[0]} failed: " + result.stderr.decode("utf-8", "replace").strip()[-800:])
+    return result.stdout.decode("utf-8", "replace")
+
+
+def kafka(*args):
+    return docker_compose("exec", "-T", "-e", "KAFKA_HEAP_OPTS=-Xmx128m", "kafka", *args)
+
+
+def topic_offsets():
+    """End offset per CDC topic (single partition topics; partitions are summed)."""
+    output = kafka("/opt/kafka/bin/kafka-get-offsets.sh", "--bootstrap-server", "localhost:9092", "--topic", r"vin\..*")
+    offsets = {}
+    for line in output.split():
+        topic, _, offset = line.rsplit(":", 2)
+        offsets[topic] = offsets.get(topic, 0) + int(offset)
+    return offsets
+
+
+def table_counts():
+    query = " UNION ALL ".join(f"SELECT '{table}', count(*) FROM {table}" for table in CDC_TOPICS.values())
+    return {name: int(count) for name, count in (line.split("|") for line in psql(query=query).split())}
+
+
+def read_event(topic, offset):
+    output = kafka("/opt/kafka/bin/kafka-console-consumer.sh", "--bootstrap-server", "localhost:9092",
+                   "--topic", topic, "--partition", "0", "--offset", str(offset), "--max-messages", "1",
+                   "--property", "print.key=true", "--timeout-ms", "15000")
+    key, _, value = output.strip().partition("\t")
+    return json.loads(key), json.loads(value)
+
+
+def cdc(args):
+    migrate()
+    docker_compose("up", "-d", "--wait", "--wait-timeout", "240", "connect", timeout=300)
+    print(docker_compose("run", "--rm", "register-cdc", timeout=300).strip())
+    counts = table_counts()
+    for attempt in range(60):
+        offsets = topic_offsets()
+        if all(offsets.get(topic, 0) >= counts[table] for topic, table in CDC_TOPICS.items()):
+            break
+        if attempt == 59:
+            raise RuntimeError(f"Snapshot incomplete: topics {offsets}, tables {counts}")
+        time.sleep(2)
+    for topic, table in CDC_TOPICS.items():
+        print(f"  {topic:<24} {offsets[topic]:>5} messages (table {table}: {counts[table]} rows)")
+    key, event = read_event("vin.crm.accounts", 0)
+    print(f"  first event: key={json.dumps(key)} op={event['op']} snapshot={event['source'].get('snapshot')}")
+    print("CDC OK: connector vin-cdc RUNNING, snapshot of 3 tables in Kafka.")
+
+
+def cdc_probe(args):
+    """Change credit_vnd of one active account and time the CDC event; then restore it."""
+    row = psql(query="SELECT id, segment, credit_vnd, updated_at::text FROM crm.accounts "
+                     "WHERE status = 'active' ORDER BY id LIMIT 1").strip()
+    account, segment, credit, updated_at = row.split("|")
+    credit = int(credit)
+    new_credit = credit + MILLION if credit + MILLION <= CEILING_VND[segment] else credit - MILLION
+    before = topic_offsets().get("vin.crm.accounts", 0)
+    started = time.monotonic()
+    psql(query=f"UPDATE crm.accounts SET credit_vnd = {new_credit} WHERE id = '{account}'")
+    while topic_offsets().get("vin.crm.accounts", 0) <= before:
+        if time.monotonic() - started > 60:
+            raise RuntimeError("No CDC event within 60 s.")
+        time.sleep(0.5)
+    elapsed = time.monotonic() - started
+    key, event = read_event("vin.crm.accounts", before)
+    print(f"UPDATE crm.accounts SET credit_vnd = {new_credit} WHERE id = '{account}'  (was {credit})")
+    print(f"  event at offset {before}: key={json.dumps(key)} op={event['op']} "
+          f"credit_vnd -> {event['after']['credit_vnd']} updated_at={event['after']['updated_at']}")
+    print(f"  commit -> Debezium {event['ts_ms'] - event['source']['ts_ms']} ms; "
+          f"seen by this probe after {elapsed:.1f} s (includes polling via docker exec)")
+    if event["op"] != "u" or int(event["after"]["credit_vnd"]) != new_credit or key.get("id") != account:
+        raise RuntimeError("CDC event does not match the update.")
+    if not args.keep:
+        psql(query=f"UPDATE crm.accounts SET credit_vnd = {credit}, updated_at = '{updated_at}' WHERE id = '{account}'")
+        print(f"  restored {account} to the seed value (one more update event).")
+    print("CDC probe OK.")
+
+
 def main():
     actions = {"generate": generate, "determinism": determinism, "migrate": migrate, "load": load, "verify": verify,
-               "seed": lambda args: (load(args), verify(args))}
+               "seed": lambda args: (load(args), verify(args)), "cdc": cdc, "cdc-probe": cdc_probe}
     parser = argparse.ArgumentParser(description="Day 28 CP2 data tooling")
     parser.add_argument("action", choices=actions)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    parser.add_argument("--keep", action="store_true", help="cdc-probe: keep the changed value")
     args = parser.parse_args()
     try:
         actions[args.action](args)
-    except (OSError, RuntimeError, ValueError, KeyError) as error:
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
         print(str(error), file=sys.stderr)
         return 1
     return 0
