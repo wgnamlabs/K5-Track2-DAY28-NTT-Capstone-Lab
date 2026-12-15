@@ -1,0 +1,48 @@
+CP2 seed and source tables
+Timestamp UTC: 2026-12-15T09:20:45Z
+Branch: feat/data, Python 3.12.6, Docker 28.3.0
+
+$ python scripts/data.py determinism
+Run 1 bundle sha256: 9df92dc48c4c3f9ea6c80d97a8bd36a4bdd6641060550c7c225b7c4291b69329
+Run 2 bundle sha256: 9df92dc48c4c3f9ea6c80d97a8bd36a4bdd6641060550c7c225b7c4291b69329
+Determinism OK: seed 28 gives identical bytes in 5 files; seed 29 differs.
+
+$ python scripts/data.py generate   # same bundle sha256 with Python 3.14
+Seed 28 -> .work/seed/28
+Counts: accounts=200, orders=2000, credit_requests=300, documents=43
+  sha256 accounts.csv         9fd84a78d4f7277b6228b4dc888b267b623a6c0092241341bdea742b5bc31da6
+  sha256 credit_requests.csv  984a80ba433120a458124f34fcfab5878be62e2248cdbca7c3125feefa134201
+  sha256 documents.json       b06ab4da9410ba961a9d4de575b683b8fd6cfde43cdc746a8d9d4bc1d8cd94f0
+  sha256 orders.csv           794e180fee8b3041ac85c713d901fec39bd77724d65843b3122050ce46d94661
+Bundle sha256: 9df92dc48c4c3f9ea6c80d97a8bd36a4bdd6641060550c7c225b7c4291b69329
+
+$ python scripts/data.py seed   # second load on an already seeded database
+Migration 002-data-sources.sql: already applied.
+  delete erp.credit_requests: 0 rows changed
+  delete erp.orders: 0 rows changed
+  delete crm.accounts: 0 rows changed
+  upsert crm.accounts: 0 rows changed
+  upsert erp.orders: 0 rows changed
+  upsert erp.credit_requests: 0 rows changed
+Loaded seed 28 (bundle 9df92dc48c4c3f9e...).
+  accounts         rows=200   sha256=bd6ccc1437a34532... OK
+  orders           rows=2000  sha256=4846356e2a411800... OK
+  credit_requests  rows=300   sha256=60bda0e8a1374507... OK
+  publication_tables         3 OK
+  over_ceiling               0 OK
+  not_million_multiple       0 OK
+  regions                    8 OK
+  agent_app_insert_requests  true OK
+  agent_app_write_elsewhere  false OK
+  agent_app_read_sources     true OK
+  cdc_read_sources           true OK
+  ingest_write_serving       true OK
+  documents                  43 in data/documents
+Verify OK: Postgres equals seed 28, publication day28_publication covers 3 tables, grants least-privilege.
+
+Role check, run as postgres with SET ROLE agent_app:
+  INSERT erp.credit_requests -> INSERT 0 1
+  UPDATE crm.accounts / UPDATE erp.credit_requests / DELETE erp.orders -> permission denied
+Drift check: one manual UPDATE + one extra request -> verify MISMATCH on accounts and credit_requests;
+  load restored 1 account and deleted 1 request, verify OK.
+Seed switch: seed 29 loaded and verified, then seed 28 restored and verified.
