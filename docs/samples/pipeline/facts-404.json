@@ -1,0 +1,4 @@
+{
+  "_note": "GET /facts/C-99999 -> HTTP 404",
+  "detail": "account C-99999 not found in gold_version 5"
+}

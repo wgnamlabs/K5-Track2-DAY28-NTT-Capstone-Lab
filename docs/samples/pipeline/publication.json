@@ -1,0 +1,9 @@
+{
+  "gold_version": 5,
+  "published_at": "2026-12-15T10:52:17.664Z",
+  "cdc_delay": 68.011,
+  "region_summary_version": 5,
+  "latest_source_change_at": "2026-12-15T10:51:09.653Z",
+  "rows": 200,
+  "definition": "confirmed_total_vnd = sum(amount_vnd) of orders with status confirmed or paid"
+}
