@@ -1,0 +1,101 @@
+# Data contract for the Silver layer (ODCS-style, v3 field names where they apply).
+# Each check is a DuckDB query over the Silver views (accounts, orders, credit_requests,
+# documents) that SELECTs the violating rows: violations = row count, 0 = pass.
+# Any violation -> step `contract` / `docs_contract` returns HTTP 422, the rows go to
+# quarantine/contract and Gold (or Qdrant) is not published.
+apiVersion: v3.0.0
+kind: DataContract
+id: day28-silver
+name: Day 28 Silver contract
+version: 1.0.0
+status: active
+owner: data (Người 2)
+servers:
+  - server: lake
+    type: s3
+    location: s3://lake/silver/
+schema:
+  - name: accounts
+    physicalName: silver/accounts
+    quality:
+      - name: accounts_not_empty
+        description: Bảng khách hàng không được rỗng.
+        query: SELECT 1 AS empty_table WHERE (SELECT count(*) FROM accounts) = 0
+      - name: accounts_id_unique
+        query: SELECT id, count(*) AS n FROM accounts GROUP BY id HAVING count(*) > 1
+      - name: accounts_id_format
+        query: SELECT * FROM accounts WHERE id IS NULL OR NOT regexp_full_match(id, 'C-[0-9]+')
+      - name: accounts_text_not_blank
+        query: >-
+          SELECT * FROM accounts
+          WHERE coalesce(trim(display_name), '') = '' OR coalesce(trim(region), '') = ''
+      - name: accounts_segment_domain
+        query: SELECT * FROM accounts WHERE segment IS NULL OR segment NOT IN ('sme', 'mid', 'enterprise')
+      - name: accounts_status_domain
+        query: SELECT * FROM accounts WHERE status IS NULL OR status NOT IN ('active', 'paused', 'pending')
+      - name: accounts_credit_non_negative
+        query: SELECT * FROM accounts WHERE credit_vnd IS NULL OR credit_vnd < 0
+      - name: accounts_credit_within_segment_ceiling
+        description: Trần hạn mức theo phân khúc (DOC-CREDIT-01).
+        query: >-
+          SELECT * FROM accounts
+          WHERE credit_vnd > CASE segment WHEN 'sme' THEN 400000000
+                                          WHEN 'mid' THEN 2000000000
+                                          WHEN 'enterprise' THEN 10000000000 END
+  - name: orders
+    physicalName: silver/orders
+    quality:
+      - name: orders_not_empty
+        query: SELECT 1 AS empty_table WHERE (SELECT count(*) FROM orders) = 0
+      - name: orders_id_unique
+        query: SELECT id, count(*) AS n FROM orders GROUP BY id HAVING count(*) > 1
+      - name: orders_id_format
+        query: SELECT * FROM orders WHERE id IS NULL OR NOT regexp_full_match(id, 'O-[0-9]+')
+      - name: orders_status_domain
+        query: SELECT * FROM orders WHERE status IS NULL OR status NOT IN ('draft', 'confirmed', 'paid')
+      - name: orders_amount_non_negative
+        query: SELECT * FROM orders WHERE amount_vnd IS NULL OR amount_vnd < 0
+      - name: orders_account_exists
+        query: SELECT o.* FROM orders o LEFT JOIN accounts a ON a.id = o.account_id WHERE a.id IS NULL
+  - name: credit_requests
+    physicalName: silver/credit_requests
+    quality:
+      - name: credit_requests_id_unique
+        query: SELECT id, count(*) AS n FROM credit_requests GROUP BY id HAVING count(*) > 1
+      - name: credit_requests_id_format
+        query: SELECT * FROM credit_requests WHERE id IS NULL OR NOT regexp_full_match(id, 'R-[0-9]+')
+      - name: credit_requests_status_domain
+        query: >-
+          SELECT * FROM credit_requests
+          WHERE status IS NULL OR status NOT IN ('submitted', 'approved', 'rejected')
+      - name: credit_requests_amount_positive
+        query: SELECT * FROM credit_requests WHERE requested_vnd IS NULL OR requested_vnd <= 0
+      - name: credit_requests_reason_not_blank
+        query: SELECT * FROM credit_requests WHERE coalesce(trim(reason), '') = ''
+      - name: credit_requests_idempotency_key_valid
+        query: >-
+          SELECT * FROM credit_requests
+          WHERE idempotency_key IS NULL OR length(idempotency_key) NOT BETWEEN 8 AND 80
+             OR idempotency_key IN (SELECT idempotency_key FROM credit_requests
+                                    GROUP BY idempotency_key HAVING count(*) > 1)
+      - name: credit_requests_account_exists
+        query: >-
+          SELECT r.* FROM credit_requests r LEFT JOIN accounts a ON a.id = r.account_id WHERE a.id IS NULL
+  - name: documents
+    physicalName: silver/documents
+    quality:
+      - name: documents_not_empty
+        query: SELECT 1 AS empty_table WHERE (SELECT count(*) FROM documents) = 0
+      - name: documents_id_unique
+        query: SELECT id, count(*) AS n FROM documents GROUP BY id HAVING count(*) > 1
+      - name: documents_id_format
+        query: SELECT * FROM documents WHERE id IS NULL OR NOT regexp_full_match(id, 'DOC-[A-Z]+-[0-9]{2,}')
+      - name: documents_fields_not_blank
+        query: SELECT * FROM documents WHERE coalesce(trim(title), '') = '' OR coalesce(trim(content), '') = ''
+      - name: documents_min_role_domain
+        query: SELECT * FROM documents WHERE min_role IS NULL OR min_role NOT IN ('viewer', 'analyst', 'admin')
+      - name: documents_category_domain
+        query: >-
+          SELECT * FROM documents
+          WHERE category IS NULL
+             OR category NOT IN ('credit', 'order', 'data', 'ops', 'privacy', 'agent', 'vendor')

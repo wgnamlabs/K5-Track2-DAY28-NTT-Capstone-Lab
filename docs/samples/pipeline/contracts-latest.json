@@ -1,0 +1,65 @@
+{
+  "_note": "results truncated to 3 per report",
+  "contract": {
+    "contract": "day28-silver",
+    "contract_version": "1.0.0",
+    "step": "contract",
+    "airflow_run_id": "scheduled__2026-12-15T10:51:00+00:00",
+    "checked_at": "2026-12-15T10:52:15.495783Z",
+    "checks": 21,
+    "passed": 21,
+    "failed": [],
+    "results": [
+      {
+        "dataset": "accounts",
+        "check": "accounts_not_empty",
+        "violations": 0
+      },
+      {
+        "dataset": "accounts",
+        "check": "accounts_id_unique",
+        "violations": 0
+      },
+      {
+        "dataset": "accounts",
+        "check": "accounts_id_format",
+        "violations": 0
+      }
+    ],
+    "silver_versions": {
+      "accounts": 6,
+      "credit_requests": 0,
+      "orders": 2
+    }
+  },
+  "docs_contract": {
+    "contract": "day28-silver",
+    "contract_version": "1.0.0",
+    "step": "docs_contract",
+    "airflow_run_id": "scheduled__2026-12-15T11:55:00+00:00",
+    "checked_at": "2026-12-15T12:00:03.063767Z",
+    "checks": 6,
+    "passed": 6,
+    "failed": [],
+    "results": [
+      {
+        "dataset": "documents",
+        "check": "documents_not_empty",
+        "violations": 0
+      },
+      {
+        "dataset": "documents",
+        "check": "documents_id_unique",
+        "violations": 0
+      },
+      {
+        "dataset": "documents",
+        "check": "documents_id_format",
+        "violations": 0
+      }
+    ],
+    "silver_versions": {
+      "documents": 8
+    }
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "_note": "one event from GET /lineage/events",
+  "eventType": "COMPLETE",
+  "eventTime": "2026-12-15T10:52:17.788000Z",
+  "run": {
+    "runId": "9dc608c2-4c7c-5da3-b170-82575a3a3991",
+    "facets": {
+      "day28": {
+        "_producer": "https://github.com/wgnamlabs/K5-Track2-DAY28-NTT-Capstone-Lab/services/pipeline",
+        "_schemaURL": "https://openlineage.io/spec/2-0-2/OpenLineage.json#/definitions/RunEvent",
+        "airflow_run_id": "scheduled__2026-12-15T10:51:00+00:00",
+        "changed": true,
+        "gold_version": 5
+      }
+    }
+  },
+  "job": {
+    "namespace": "day28",
+    "name": "pipeline.publish"
+  },
+  "inputs": [
+    {
+      "namespace": "s3://lake",
+      "name": "gold/account_facts",
+      "facets": {}
+    }
+  ],
+  "outputs": [
+    {
+      "namespace": "s3://lake",
+      "name": "serving.account_features",
+      "facets": {
+        "outputStatistics": {
+          "_producer": "https://github.com/wgnamlabs/K5-Track2-DAY28-NTT-Capstone-Lab/services/pipeline",
+          "_schemaURL": "https://openlineage.io/spec/facets/1-0-2/OutputStatisticsOutputDatasetFacet.json",
+          "rowCount": 200
+        },
+        "day28": {
+          "_producer": "https://github.com/wgnamlabs/K5-Track2-DAY28-NTT-Capstone-Lab/services/pipeline",
+          "_schemaURL": "https://openlineage.io/spec/2-0-2/OpenLineage.json#/definitions/RunEvent",
+          "gold_version": 5
+        }
+      }
+    },
+    {
+      "namespace": "s3://lake",
+      "name": "manifests/latest.json",
+      "facets": {
+        "outputStatistics": {
+          "_producer": "https://github.com/wgnamlabs/K5-Track2-DAY28-NTT-Capstone-Lab/services/pipeline",
+          "_schemaURL": "https://openlineage.io/spec/facets/1-0-2/OutputStatisticsOutputDatasetFacet.json",
+          "rowCount": 1
+        },
+        "day28": {
+          "_producer": "https://github.com/wgnamlabs/K5-Track2-DAY28-NTT-Capstone-Lab/services/pipeline",
+          "_schemaURL": "https://openlineage.io/spec/2-0-2/OpenLineage.json#/definitions/RunEvent",
+          "gold_version": 5
+        }
+      }
+    }
+  ],
+  "producer": "https://github.com/wgnamlabs/K5-Track2-DAY28-NTT-Capstone-Lab/services/pipeline",
+  "schemaURL": "https://openlineage.io/spec/2-0-2/OpenLineage.json#/definitions/RunEvent"
+}
