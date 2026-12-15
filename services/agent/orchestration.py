@@ -29,6 +29,11 @@ REVIEW = re.compile(r"rà soát|tổng quan|đánh giá tổng thể|review toà
 DELEGATE = re.compile(r"research[ -]agent|nhờ research|nhờ nghiên cứu|ủy quyền nghiên cứu", re.IGNORECASE)
 DOC_ID = re.compile(r"\bDOC-[A-Z]+-[0-9]+\b", re.IGNORECASE)
 SANDBOX = re.compile(r"run_python|\bpython\b|sandbox|số nguyên tố|tính tổng\s+(?:từ\s+)?1", re.IGNORECASE)
+NETWORK_FAILURE = re.compile(
+    r"\bgaierror\b|connection (?:refused|reset|aborted|timed out)|network is unreachable"
+    r"|name or service not known|temporary failure in name resolution|no route to host",
+    re.IGNORECASE,
+)
 SYSTEM = (
     "Bạn là trợ lý dữ liệu nội bộ, trả lời bằng tiếng Việt. Dùng đúng dữ liệu thực từ công cụ, "
     "giữ nguyên tên, mã, số tiền VND và phiên bản Gold. Dẫn mã tài liệu trong ngoặc vuông. "
@@ -248,16 +253,16 @@ def _evidence(results):
             else:
                 lines.append("Không tìm thấy chính sách phù hợp.")
         elif name == "run_python":
-            if value["exit_code"]:
-                problem = value.get("stderr", "").casefold()
-                failure = ("Kết nối mạng thất bại trong sandbox." if re.search(
-                    r"socket\.|network is unreachable|name or service not known|temporary failure|connection", problem,
-                ) else "Mã Python kết thúc với lỗi.")
-                if value["timed_out"]:
-                    failure = "Mã Python vượt thời gian cho phép."
-                lines.append(f"{failure} Runtime {value['runtime']}.")
+            output = value["stdout"].strip()
+            if value["timed_out"]:
+                lines.append(f"Mã Python vượt thời gian cho phép. Runtime {value['runtime']}.")
+            elif NETWORK_FAILURE.search(value.get("stderr", "")) or NETWORK_FAILURE.search(output):
+                # Generated code can catch a socket error, print it, and still exit successfully.
+                lines.append(f"Kết nối mạng thất bại trong sandbox. Runtime {value['runtime']}.")
+            elif value["exit_code"]:
+                lines.append(f"Mã Python kết thúc với lỗi. Runtime {value['runtime']}.")
             else:
-                lines.append(f"Python ({value['runtime']}) · {value['stdout'].strip()}")
+                lines.append(f"Python ({value['runtime']}) · {output}")
         elif name == "ask_research_agent":
             task = value.get("result", {})
             parts = [part.get("text", "") for artifact in task.get("artifacts", [])
