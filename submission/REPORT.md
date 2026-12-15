@@ -4,13 +4,13 @@
 
 Postgres phát thay đổi qua Debezium vào Kafka. Airflow chạy Bronze, Silver, kiểm contract, Gold và công bố dữ liệu vào Delta trên S3 và `serving.account_features`. Tài liệu được nhúng qua alias `embed` và lập chỉ mục trong Qdrant. Agent chạy LangGraph, gọi ba MCP server qua LiteLLM, lưu hội thoại trong Postgres và yêu cầu phê duyệt trước khi ghi ERP. Research Agent trả kết quả A2A có nguồn, còn sandbox xử lý phép tính Python. Prometheus, Grafana và Langfuse cung cấp số đo và trace. [Sơ đồ kiến trúc](../assets/diagrams/overview.png).
 
-Nhóm dùng Silo tương thích S3 vì image MinIO upstream không kéo được trên máy tích hợp. Với 7,62 GiB RAM cấp cho Docker, nhóm nghiệm thu bằng profile Ollama và MiniLM ONNX. Hai alias `llm` và `embed` giữ cùng giao diện ở profile mặc định và profile local. [Cấu hình local](../compose.local.yaml).
+Nhóm dùng Silo tương thích S3 vì image MinIO upstream không kéo được trên máy tích hợp. Nhóm nghiệm thu lần đầu bằng Ollama và MiniLM ONNX khi Docker được cấp 7,62 GiB RAM. Với profile mặc định, nhóm dùng GPT-5.4 mini qua OpenAI và MiniLM 384 chiều qua vLLM CPU. Hai alias `llm` và `embed` giữ cùng giao diện. [Cấu hình local](../compose.local.yaml) · [Mô hình OpenAI](https://developers.openai.com/api/docs/models/gpt-5.4-mini).
 
 ## 2. Môi trường chạy thật
 
 - Windows 11 Home build 26200, Intel Core i7-14650HX với 16 nhân và 24 luồng, laptop 16 GB RAM, NVIDIA RTX 5060 Laptop 8 GiB.
-- Docker Desktop chạy Linux x86_64, Engine 29.6.2, Compose v5.3.1, 24 vCPU, 7,62 GiB RAM cấp cho Docker. GNU Make 4.4.1 và Python 3.13.17 trên host.
-- Ollama 0.40.22 chạy `qwen3.5:4b` trên host. Embedding dùng bản MiniLM ONNX AVX2 đã kiểm SHA-256 và chiều vector 384. [Trọng số MiniLM](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2/tree/main/onnx) · [Kiểm CP1](../evidence/cp1-core.txt).
+- Docker Desktop chạy Linux x86_64, Engine 29.6.2, Compose v5.3.1 và 24 vCPU. Docker báo 7,62 GiB RAM ở lần nghiệm thu local và 12,17 GiB ở lần nghiệm thu profile mặc định sau khi tăng giới hạn WSL lên 12.800 MB. GNU Make 4.4.1 và Python 3.13.17 trên host.
+- Profile local dùng Ollama 0.40.22 với `qwen3.5:4b` và MiniLM ONNX AVX2. Profile mặc định dùng image `vllm/vllm-openai-cpu:v0.35.0` cho embedding. Trọng số ở cả hai profile đã được kiểm SHA-256 và vector đều có 384 chiều. [Trọng số MiniLM](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2/tree/main/onnx) · [Kiểm CP1 local](../evidence/cp1-core.txt).
 - Docker Desktop dùng runtime **runc** cho container sandbox.
 
 ## 3. Trạng thái và RAM của service
@@ -54,6 +54,18 @@ Nhóm tạo bản clone cục bộ, dùng thông tin xác thực được sinh m
 
 GNU Make chạy ba lượt liên tiếp với `DAY28_LOCAL=1`. Các case 4, 7 và 10 qua cả ba lượt. Mỗi lượt kiểm trace theo thread và rà bí mật trong log Agent. [Lượt 1](../evidence/cp7-test-1.txt) · [Lượt 2](../evidence/cp7-test-2.txt) · [Lượt 3](../evidence/cp7-test-3.txt).
 
+### Profile mặc định với OpenAI và vLLM
+
+Nhóm chạy `make up` từ bản clone của commit `47885eb` với project Compose và volume mới. Lần dựng mất **283,0 giây** với cache image và trọng số đã chuẩn bị. Cả **22 container healthy**, Prometheus thu đủ **10/10 target**, Grafana nạp đủ 12 panel. `make verify-models` xác nhận alias `llm` trả lời qua GPT-5.4 mini và alias `embed` trả vector 384 chiều từ MiniLM qua vLLM CPU.
+
+| Lượt | Giờ bắt đầu UTC ngày 15/12/2026 | Run ID | Case đạt | Thời gian |
+|---|---|---|---:|---:|
+| 1 | 15:32:18 | `6a51e90bfaf3` | 10/10 | 52,2 s |
+| 2 | 15:33:10 | `9af1bae18a5a` | 10/10 | 44,1 s |
+| 3 | 15:33:55 | `5b7d42ef622d` | 10/10 | 47,0 s |
+
+Tổng RAM của 22 container theo `docker stats` sau lượt thứ ba là **9,68 GiB**. Sau nghiệm thu, thư mục dự án chính khởi động lại với profile mặc định và giữ dữ liệu hiện có. Cả 22 container đều healthy, hai alias mô hình và bài kiểm quyền qua Agent API, MCP và LiteLLM đều đạt. [Log nghiệm thu OpenAI và vLLM](../evidence/cp7-openai-default.txt).
+
 ## 5. Dữ liệu, contract và lineage
 
 Seed 28 cho 200 khách hàng, 2.000 đơn, 300 yêu cầu và 43 tài liệu. Tạo seed hai lần cho cùng checksum. Debezium chụp đủ ba bảng, rồi thu một lần đổi hạn mức CRM trong 366 ms tính từ commit tới Debezium. [Seed và CDC](../evidence/cp2-seed-and-cdc-integrated.txt).
@@ -76,7 +88,7 @@ Trong demo, C-1149 đổi từ 130.000.000 xuống 129.000.000 VND, Gold tăng t
 
 ## 8. Chi phí mô hình
 
-Chi phí API của các lượt tích hợp và nghiệm thu ghi nhận ở đây là **0 USD**, vì Qwen và MiniLM chạy cục bộ. Tổng `litellm_spend_metric_total` tại thời điểm đo bằng 0. Chi phí phần cứng và điện nằm ngoài chỉ số này. [Log số đo LiteLLM](../evidence/cp6-observability-integrated.txt).
+Chi phí API của các lượt dùng Qwen và MiniLM local là **0 USD** theo LiteLLM. Ở bản clone nghiệm thu profile mặc định, sau khi kiểm alias và chạy ba lượt `make test`, LiteLLM ghi nhận **0,02388075 USD**. Số này là chi phí đo trên bản nghiệm thu đó. [Số đo local](../evidence/cp6-observability-integrated.txt) · [Số đo OpenAI](../evidence/cp7-openai-default.txt).
 
 ## 9. Lỗi tích hợp và cách sửa
 
@@ -86,10 +98,12 @@ Chi phí API của các lượt tích hợp và nghiệm thu ghi nhận ở đâ
 4. Prometheus nhận 401 từ LiteLLM vì endpoint metrics yêu cầu xác thực. Cấp virtual key chỉ đủ quyền metrics và mount thông tin xác thực từ thư mục cục bộ được Git bỏ qua.
 5. Lần khởi động lại bỏ qua `COPY FROM STDIN` trong nhánh điều kiện psql và gặp lỗi tại dòng kết thúc stream. Nạp bảng tạm trước điều kiện, rồi chỉ cho phép ghi bảng nguồn khi database chưa được seed.
 6. Qdrant có nhiều đoạn của cùng tài liệu và cần làm mới vector khi đổi backend embedding. Nhóm gộp kết quả theo `doc_id` và ghi revision embedding để Pipeline biết tài liệu nào cần lập chỉ mục lại.
+7. Trong lần dựng profile mặc định đầu tiên, Grafana báo khỏe trước khi nạp xong dashboard. `make up` nhận 404 khi kiểm dashboard. Bước xác minh giờ thử lại trong cửa sổ chờ nếu dashboard còn đang được nạp.
+8. Mã Python do OpenAI sinh có thể bắt lỗi kết nối, in thông báo ra stdout và thoát mã 0. Agent giờ nhận diện lỗi mạng từ cả stdout và stderr để báo đúng kết quả sandbox bằng tiếng Việt.
 
 ## 10. Giới hạn kiểm chứng
 
-Bộ chấm ẩn, profile nhà cung cấp API bên ngoài và vLLM mặc định còn cần chạy trên máy đủ RAM với key tương ứng. Ba lượt CP7 trong báo cáo dùng Qwen Ollama và MiniLM ONNX. Sandbox đã kiểm trên runc của Docker Desktop. GVisor và thử tải dài chưa được đo. Pipeline vẫn dùng thông tin truy cập MinIO quản trị trong phạm vi lab.
+Bộ chấm ẩn do giảng viên chạy. Nghiệm thu nhà cung cấp bên ngoài đã thực hiện với OpenAI GPT-5.4 mini. Sandbox đã kiểm trên runc của Docker Desktop. GVisor và thử tải dài chưa được đo. Pipeline dùng thông tin truy cập MinIO quản trị trong phạm vi lab.
 
 ## 11. Đóng góp
 

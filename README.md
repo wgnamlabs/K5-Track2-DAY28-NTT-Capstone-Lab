@@ -16,6 +16,8 @@ make test
 
 Trong `.llm.env`, đặt `LLM_API_KEY` thành khóa của bạn và `LLM_MODEL` thành tên `provider/model` có tool calling. Trên PowerShell, mở tệp bằng `notepad .llm.env` và thay các lệnh Make bằng `python scripts/lab.py up` và `python scripts/lab.py test`.
 
+Nhóm dùng `LLM_MODEL=openai/gpt-5.4-mini` khi kiểm thử với khóa OpenAI.
+
 `up` sinh các bí mật còn thiếu trong `.env`, tải embedding, khởi tạo seed 28 trên cơ sở dữ liệu mới, đợi CDC, công bố Gold và lập chỉ mục tài liệu. Sau đó lệnh chờ Agent và hệ quan sát sẵn sàng. Chạy lại giữ dữ liệu và volume. Có thể xem trạng thái bằng `make status` và dừng bằng `make stop`. Cả `.env` và `.llm.env` đều được Git bỏ qua.
 
 ## Chạy local với Ollama

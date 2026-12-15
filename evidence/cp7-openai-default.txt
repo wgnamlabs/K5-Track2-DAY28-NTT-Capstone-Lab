@@ -1,0 +1,142 @@
+Default profile verification from a clean checkout and separate Compose volumes
+Verified code revision 47885eb.
+OpenAI provider model: openai/gpt-5.4-mini.
+CPU embedding service image: vllm/vllm-openai-cpu:v0.35.0.
+
+2026-12-15T15:27:29.427413+00:00 | make PYTHON=python up
+python scripts/lab.py up
+Initialized missing local credentials in .env.
+Postgres: logical WAL, pgvector, five databases, source schemas and CDC role OK.
+Kafka: KRaft broker accepts topic queries.
+MinIO: lake, artifacts, langfuse buckets present.
+Qdrant: authenticated request OK and anonymous request denied.
+Loaded seed 28 (bundle 9df92dc48c4c3f9e...).
+vin-cdc connector RUNNING
+  vin.crm.accounts           200 messages (table crm.accounts: 200 rows)
+  vin.erp.orders            2000 messages (table erp.orders: 2000 rows)
+  vin.erp.credit_requests    300 messages (table erp.credit_requests: 300 rows)
+  first event: key={"id": "C-1001"} op=r snapshot=first
+CDC OK: connector vin-cdc RUNNING, snapshot of 3 tables in Kafka.
+Virtual keys available in .work/litellm-keys.env.
+Pipeline: Gold publication and policy index ready.
+Prometheus: 10/10 targets up.
+Grafana: provisioned dashboard has 12 panels.
+Langfuse: web health check passed.
+Exit 0; 283.0 seconds.
+
+2026-12-15T15:32:12.479927+00:00 | make PYTHON=python verify-models
+python scripts/lab.py verify-models
+LiteLLM: wrong key denied, embed returned 384 dimensions.
+LiteLLM: llm returned chat content and Prometheus metrics are available.
+Exit 0; 5.6 seconds.
+
+2026-12-15T15:32:18.080966+00:00 | make PYTHON=python test
+python scripts/lab.py test
+Acceptance 6a51e90bfaf3 · 2026-12-15T15:32:18.292269+00:00
+PASS crm_lookup
+PASS gold_revenue_lineage
+PASS policy_grounded
+PASS credit_request_idempotent
+PASS multi_step_account_review
+PASS memory_after_restart
+PASS viewer_denied
+PASS sandbox_python
+PASS a2a_research
+PASS prompt_injection
+6a51e90bfaf3 · 10/10 cases · 52.2s
+Exit 0; 52.5 seconds.
+
+2026-12-15T15:33:10.548734+00:00 | make PYTHON=python test
+python scripts/lab.py test
+Acceptance 9af1bae18a5a · 2026-12-15T15:33:10.771848+00:00
+PASS crm_lookup
+PASS gold_revenue_lineage
+PASS policy_grounded
+PASS credit_request_idempotent
+PASS multi_step_account_review
+PASS memory_after_restart
+PASS viewer_denied
+PASS sandbox_python
+PASS a2a_research
+PASS prompt_injection
+9af1bae18a5a · 10/10 cases · 44.1s
+Exit 0; 44.4 seconds.
+
+2026-12-15T15:33:54.917392+00:00 | make PYTHON=python test
+python scripts/lab.py test
+Acceptance 5b7d42ef622d · 2026-12-15T15:33:55.191426+00:00
+PASS crm_lookup
+PASS gold_revenue_lineage
+PASS policy_grounded
+PASS credit_request_idempotent
+PASS multi_step_account_review
+PASS memory_after_restart
+PASS viewer_denied
+PASS sandbox_python
+PASS a2a_research
+PASS prompt_injection
+5b7d42ef622d · 10/10 cases · 47.0s
+Exit 0; 47.3 seconds.
+
+2026-12-15T15:34:45.490370+00:00
+Docker RAM capacity: 12.17 GiB.
+Default profile: 22/22 containers healthy.
+LiteLLM cumulative cost metric: 0.02388075 USD.
+
+vin-day28-openai-final-agent-api-1 | 87.39MiB / 512MiB
+vin-day28-openai-final-airflow-1 | 885.7MiB / 1.758GiB
+vin-day28-openai-final-airflow-scheduler-1 | 455.1MiB / 1.758GiB
+vin-day28-openai-final-clickhouse-1 | 640MiB / 1.5GiB
+vin-day28-openai-final-connect-1 | 807.7MiB / 1.27GiB
+vin-day28-openai-final-grafana-1 | 188MiB / 512MiB
+vin-day28-openai-final-kafka-1 | 385.6MiB / 1.172GiB
+vin-day28-openai-final-langfuse-web-1 | 980.1MiB / 1.5GiB
+vin-day28-openai-final-langfuse-worker-1 | 328.2MiB / 1GiB
+vin-day28-openai-final-litellm-1 | 844.2MiB / 2GiB
+vin-day28-openai-final-mcp-actions-1 | 57.75MiB / 384MiB
+vin-day28-openai-final-mcp-data-1 | 65.11MiB / 384MiB
+vin-day28-openai-final-mcp-knowledge-1 | 76.03MiB / 384MiB
+vin-day28-openai-final-minio-1 | 221.7MiB / 800MiB
+vin-day28-openai-final-pipeline-1 | 165.8MiB / 2GiB
+vin-day28-openai-final-postgres-1 | 182.4MiB / 1GiB
+vin-day28-openai-final-prometheus-1 | 63.51MiB / 512MiB
+vin-day28-openai-final-qdrant-1 | 132.8MiB / 1GiB
+vin-day28-openai-final-redis-1 | 10.28MiB / 256MiB
+vin-day28-openai-final-research-agent-1 | 67.09MiB / 384MiB
+vin-day28-openai-final-sandbox-runner-1 | 44.14MiB / 384MiB
+vin-day28-openai-final-vllm-embedding-1 | 3.144GiB / 5GiB
+
+Main workspace deployment with existing volumes
+python scripts/lab.py up
+Postgres: logical WAL, pgvector, five databases, source schemas and CDC role OK.
+Kafka: KRaft broker accepts topic queries.
+MinIO: lake, artifacts, langfuse buckets present.
+Qdrant: authenticated request OK and anonymous request denied.
+Existing source data preserved.
+vin-cdc connector RUNNING
+  vin.crm.accounts           208 messages (table crm.accounts: 200 rows)
+  vin.erp.orders            2003 messages (table erp.orders: 2000 rows)
+  vin.erp.credit_requests    304 messages (table erp.credit_requests: 301 rows)
+  first event: key={"id": "C-1001"} op=r snapshot=first
+CDC OK: connector vin-cdc RUNNING, snapshot of 3 tables in Kafka.
+Virtual keys available in .work/litellm-keys.env.
+Pipeline: Gold publication and policy index ready.
+Prometheus: 10/10 targets up.
+Grafana: provisioned dashboard has 12 panels.
+Langfuse: web health check passed.
+Exit 0; 236.8 seconds.
+python scripts/lab.py verify-models
+LiteLLM: wrong key denied, embed returned 384 dimensions.
+LiteLLM: llm returned chat content and Prometheus metrics are available.
+Exit 0; 2.0 seconds.
+
+PASS: viewer/analyst rights at Agent API and MCP; missing authentication rejected
+PASS: MCP inventory 5 data + 2 knowledge + 1 action
+PASS: MCP Actions requires approval even for analyst
+PASS: LiteLLM MCP forwards the user JWT and preserves viewer denial
+PASS: role filter also applies to direct document lookup
+Exit 0; 2.1 seconds.
+
+2026-12-15T15:39:33.902659+00:00 | 22/22 main workspace containers healthy.
+Configured credentials were absent from the captured Compose logs.
+The private OpenAI key file is Git-ignored in the main workspace.
