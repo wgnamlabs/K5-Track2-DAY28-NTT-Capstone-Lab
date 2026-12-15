@@ -16,7 +16,7 @@ python tests/run_acceptance.py --case crm_lookup --case gold_revenue_lineage --c
 
 Airflow chạy ở `http://127.0.0.1:28102` với user `admin` và mật khẩu `AIRFLOW_ADMIN_PASSWORD` trong `.env`. Pipeline nghe ở cổng 8080 trong container (`pipeline:8080`, khớp job Prometheus) và ở `http://127.0.0.1:28116` trên host, dùng header `Authorization: Bearer <PIPELINE_TOKEN>`.
 
-Biến mới: `AIRFLOW_ADMIN_PASSWORD`, `AIRFLOW_SECRET_KEY`. Lệnh `python scripts/lab.py init-env` hoặc `up` tự thêm hai biến này vào `.env` đã có mà không đổi bí mật cũ. Có thể đặt thêm `PIPELINE_LITELLM_KEY` nếu muốn dùng virtual key có ngân sách riêng; nếu không đặt, pipeline dùng master key.
+Biến mới: `AIRFLOW_ADMIN_PASSWORD`, `AIRFLOW_SECRET_KEY`. Từ PR #3, `python scripts/lab.py init-env` hoặc `up` tự thêm biến còn thiếu vào `.env` đã có mà không đổi bí mật cũ. Có thể đặt thêm `PIPELINE_LITELLM_KEY` nếu muốn dùng virtual key có ngân sách riêng; nếu không đặt, pipeline dùng master key.
 
 ## Luồng và bất biến
 
