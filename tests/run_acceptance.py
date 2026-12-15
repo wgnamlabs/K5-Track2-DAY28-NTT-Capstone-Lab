@@ -23,21 +23,20 @@ CASES = (
 )
 
 
-def local_env():
+def read_env(path):
     values = {}
-    path = ROOT / ".env"
     if path.is_file():
         for line in path.read_text(encoding="utf-8-sig").splitlines():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 name, value = line.split("=", 1)
                 values[name] = value
-    return values | os.environ
+    return values
 
 
 class Lab:
     def __init__(self):
-        self.env = local_env()
+        self.env = read_env(ROOT / ".env") | os.environ
         self.agent = self.env.get("ACCEPTANCE_AGENT_URL", "http://127.0.0.1:28101").rstrip("/")
         self.langfuse = self.env.get("ACCEPTANCE_LANGFUSE_URL", "http://127.0.0.1:28109").rstrip("/")
         self.agent_tokens = {}
@@ -104,14 +103,11 @@ class Lab:
         )
         if result.returncode:
             raise RuntimeError("Could not read agent-api logs")
-        llm_env = ROOT / ".llm.env"
-        llm_key = next((
-            line.partition("=")[2].strip() for line in llm_env.read_text(encoding="utf-8-sig").splitlines()
-            if line.startswith("LLM_API_KEY=")
-        ), "") if llm_env.is_file() else ""
-        secrets = [llm_key, *(value for name, value in self.env.items()
-                             if name.endswith(("_PASSWORD", "_TOKEN", "_SECRET", "_KEY")))]
-        if any(len(value) >= 16 and value in result.stdout + result.stderr for value in secrets):
+        values = self.env | read_env(ROOT / ".llm.env") | read_env(ROOT / ".work/litellm-keys.env")
+        secrets = (value for name, value in values.items()
+                   if name.endswith(("_PASSWORD", "_TOKEN", "_SECRET", "_KEY")))
+        logs = result.stdout + result.stderr
+        if any(len(value) >= 16 and value in logs for value in secrets):
             raise AssertionError("Found a configured secret in agent-api logs")
 
 
