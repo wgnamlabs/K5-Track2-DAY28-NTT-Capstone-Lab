@@ -1,0 +1,253 @@
+import argparse
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CORE = ("postgres", "kafka", "minio", "qdrant")
+BUCKETS = ("lake", "artifacts", "langfuse")
+MODEL = "paraphrase-multilingual-MiniLM-L12-v2"
+REVISION = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
+MODEL_FILES = (
+    "1_Pooling/config.json",
+    "config.json",
+    "config_sentence_transformers.json",
+    "modules.json",
+    "sentence_bert_config.json",
+    "sentencepiece.bpe.model",
+    "special_tokens_map.json",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "model.safetensors",
+)
+
+
+def read_env(path):
+    if not path.is_file():
+        return {}
+    values = {}
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            name, separator, value = line.partition("=")
+            if separator:
+                values[name.strip()] = value.strip()
+    return values
+
+
+def init_env():
+    lines = ["# Local secrets. Do not commit."]
+    for name in read_env(ROOT / ".env.example"):
+        if name == "LITELLM_MASTER_KEY":
+            value = "sk-" + secrets.token_hex(24)
+        elif name not in {"LLM_API_KEY", "LLM_MODEL"}:
+            value = secrets.token_hex(24)
+        else:
+            continue
+        lines.append(f"{name}={value}")
+    try:
+        fd = os.open(ROOT / ".env", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return
+    with os.fdopen(fd, "w", encoding="utf-8") as env_file:
+        env_file.write("\n".join(lines) + "\n")
+    print("Created .env with local credentials.", flush=True)
+
+
+def compose(*args, capture=False):
+    return subprocess.run(
+        ["docker", "compose", *args],
+        cwd=ROOT,
+        check=True,
+        stdout=subprocess.PIPE if capture else None,
+        text=capture,
+    )
+
+
+def verify_qdrant():
+    key = os.environ.get("QDRANT_API_KEY", read_env(ROOT / ".env").get("QDRANT_API_KEY", ""))
+    if not key:
+        raise RuntimeError("QDRANT_API_KEY is required. Run init-env first.")
+    url = "http://127.0.0.1:28107/collections"
+    for attempt in range(30):
+        try:
+            with urlopen(Request(url, headers={"api-key": key}), timeout=2) as response:
+                if json.load(response).get("status") != "ok":
+                    raise RuntimeError("Unexpected Qdrant collections response.")
+            break
+        except (ConnectionError, URLError) as error:
+            if isinstance(error, HTTPError) and error.code in {401, 403}:
+                raise RuntimeError("Qdrant rejected the configured API key.") from error
+            if attempt == 29:
+                raise RuntimeError("Qdrant did not become ready on 127.0.0.1:28107.") from error
+            time.sleep(1)
+    try:
+        with urlopen(url, timeout=3):
+            raise RuntimeError("Qdrant collections are accessible without an API key.")
+    except HTTPError as error:
+        if error.code not in {401, 403}:
+            raise
+    print("Qdrant: authenticated request OK and anonymous request denied.", flush=True)
+
+
+def minio_buckets(operation):
+    command = 'export MC_HOST_day28="http://${MINIO_ROOT_USER}:${MINIO_ROOT_PASSWORD}@127.0.0.1:9000"\n'
+    if operation == "create":
+        command += 'for bucket in "$@"; do mc mb --ignore-existing "day28/$bucket"; done'
+    else:
+        command += 'for bucket in "$@"; do mc stat "day28/$bucket" >/dev/null; done'
+    compose("exec", "-T", "minio", "sh", "-ec", command, "day28", *BUCKETS)
+
+
+def verify_core():
+    result = compose(
+        "exec", "-T", "postgres", "psql", "-XAt", "-U", "postgres", "-d", "capstone",
+        "-v", "ON_ERROR_STOP=1", "-c",
+        """
+        SELECT current_setting('wal_level') = 'logical'
+           AND EXISTS (SELECT FROM pg_extension WHERE extname = 'vector')
+           AND (SELECT count(*) FROM pg_database
+                WHERE datname IN ('capstone', 'agent', 'airflow', 'langfuse', 'litellm')) = 5
+           AND (SELECT count(*) FROM pg_namespace
+                WHERE nspname IN ('crm', 'erp', 'serving')) = 3
+           AND EXISTS (SELECT FROM pg_roles WHERE rolname = 'cdc' AND rolreplication);
+        """,
+        capture=True,
+    )
+    if result.stdout.strip() != "t":
+        raise RuntimeError("Postgres is missing logical WAL, pgvector, databases, schemas, or the CDC role.")
+    print("Postgres: logical WAL, pgvector, five databases, source schemas and CDC role OK.", flush=True)
+    compose(
+        "exec", "-T", "-e", "KAFKA_HEAP_OPTS=-Xmx96m", "kafka", "/opt/kafka/bin/kafka-topics.sh",
+        "--bootstrap-server", "localhost:9092", "--list", capture=True,
+    )
+    print("Kafka: KRaft broker accepts topic queries.", flush=True)
+    minio_buckets("verify")
+    print(f"MinIO: {', '.join(BUCKETS)} buckets present.", flush=True)
+    verify_qdrant()
+
+
+def up():
+    init_env()
+    compose("up", "-d", "--wait", "--wait-timeout", "180", *CORE)
+    minio_buckets("create")
+    verify_core()
+
+
+def models():
+    model_dir = ROOT / "models" / MODEL
+    for name in MODEL_FILES:
+        target = model_dir / name
+        if target.is_file() and target.stat().st_size > 0:
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        url = f"https://huggingface.co/sentence-transformers/{MODEL}/resolve/{REVISION}/{name}"
+        print(f"Downloading {name}...", flush=True)
+        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temporary:
+            temporary_path = Path(temporary.name)
+        try:
+            with urlopen(url, timeout=120) as response, temporary_path.open("wb") as output:
+                shutil.copyfileobj(response, output)
+            temporary_path.replace(target)
+        finally:
+            temporary_path.unlink(missing_ok=True)
+    print(f"Model available in models/{MODEL}.", flush=True)
+
+
+def model_up():
+    llm = read_env(ROOT / ".llm.env")
+    if not llm.get("LLM_API_KEY") or "/" not in llm.get("LLM_MODEL", ""):
+        raise RuntimeError("Set LLM_API_KEY and LLM_MODEL=provider/model in .llm.env first.")
+    if os.name != "nt":
+        (ROOT / ".llm.env").chmod(0o600)
+    init_env()
+    models()
+    compose("--profile", "models", "up", "-d", "--wait", "--wait-timeout", "420", "litellm")
+
+
+def verify_models():
+    key = os.environ.get("LITELLM_MASTER_KEY", read_env(ROOT / ".env").get("LITELLM_MASTER_KEY", ""))
+    if not key:
+        raise RuntimeError("LITELLM_MASTER_KEY is required. Run init-env first.")
+    base_url = "http://127.0.0.1:28108"
+    with urlopen(base_url + "/health/liveliness", timeout=10):
+        pass
+    try:
+        with urlopen(Request(base_url + "/v1/models", headers={"Authorization": "Bearer invalid"}), timeout=10):
+            raise RuntimeError("LiteLLM accepted an invalid key.")
+    except HTTPError as error:
+        if error.code != 401:
+            raise
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    request = Request(
+        base_url + "/v1/embeddings",
+        data=json.dumps({"model": "embed", "input": ["Hạn mức tín dụng"]}).encode(),
+        headers=headers,
+    )
+    with urlopen(request, timeout=90) as response:
+        vector = json.load(response)["data"][0]["embedding"]
+    if len(vector) != 384:
+        raise RuntimeError(f"Expected 384 embedding dimensions, got {len(vector)}.")
+    print("LiteLLM: wrong key denied, embed returned 384 dimensions.", flush=True)
+    request = Request(
+        base_url + "/v1/chat/completions",
+        data=json.dumps({"model": "llm", "messages": [{"role": "user", "content": "Chào bạn."}]}).encode(),
+        headers=headers,
+    )
+    with urlopen(request, timeout=90) as response:
+        content = json.load(response)["choices"][0]["message"].get("content")
+    if not content or not content.strip():
+        raise RuntimeError("The llm alias returned empty chat content.")
+    with urlopen(Request(base_url + "/metrics/", headers=headers), timeout=10) as response:
+        if b"litellm_" not in response.read():
+            raise RuntimeError("LiteLLM Prometheus metrics are missing.")
+    print("LiteLLM: llm returned chat content and Prometheus metrics are available.", flush=True)
+
+
+def test():
+    runner = ROOT / "tests" / "run_acceptance.py"
+    if not runner.is_file():
+        raise RuntimeError("The acceptance runner is pending. See tests/ACCEPTANCE.md and TEAM.md.")
+    subprocess.run([sys.executable, str(runner)], cwd=ROOT, check=True)
+
+
+def main():
+    actions = {
+        "init-env": init_env,
+        "up": up,
+        "verify": verify_core,
+        "models": models,
+        "model-up": model_up,
+        "verify-models": verify_models,
+        "test": test,
+        "stop": lambda: compose("--profile", "models", "stop"),
+        "status": lambda: compose("--profile", "models", "ps", "-a"),
+    }
+    parser = argparse.ArgumentParser(description="Day 28 lab foundation")
+    parser.add_argument("action", choices=actions)
+    args = parser.parse_args()
+    try:
+        actions[args.action]()
+    except subprocess.CalledProcessError as error:
+        print(f"Command failed with exit code {error.returncode}.", file=sys.stderr)
+        return error.returncode
+    except HTTPError as error:
+        print(f"HTTP request failed with status {error.code}.", file=sys.stderr)
+        return 1
+    except (OSError, RuntimeError) as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

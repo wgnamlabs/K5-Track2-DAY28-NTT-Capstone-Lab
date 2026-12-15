@@ -1,0 +1,10 @@
+CP1 foundation verification
+Timestamp UTC: 2026-12-15T08:56:05.3789468Z
+Command: python scripts/lab.py verify
+
+Postgres: logical WAL, pgvector, five databases, source schemas and CDC role OK.
+Kafka: KRaft broker accepts topic queries.
+MinIO: lake, artifacts, langfuse buckets present.
+Qdrant: authenticated request OK and anonymous request denied.
+
+Scope: Postgres, Kafka, S3 and Qdrant. AI gateway and embedding are verified separately with verify-models.

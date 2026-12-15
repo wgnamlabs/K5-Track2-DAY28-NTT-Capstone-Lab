@@ -1,0 +1,161 @@
+name: vin-day28
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    command: ["postgres", "-c", "wal_level=logical"]
+    environment:
+      POSTGRES_DB: capstone
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:?Run python scripts/lab.py init-env}
+      CDC_PASSWORD: ${CDC_PASSWORD:?Run python scripts/lab.py init-env}
+      INGEST_DB_PASSWORD: ${INGEST_DB_PASSWORD:?Run python scripts/lab.py init-env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Run python scripts/lab.py init-env}
+      AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD:?Run python scripts/lab.py init-env}
+      LITELLM_DB_PASSWORD: ${LITELLM_DB_PASSWORD:?Run python scripts/lab.py init-env}
+      LANGFUSE_DB_PASSWORD: ${LANGFUSE_DB_PASSWORD:?Run python scripts/lab.py init-env}
+      AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:?Run python scripts/lab.py init-env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres/001-bootstrap.sql:/docker-entrypoint-initdb.d/001-bootstrap.sql:ro
+    networks: [core-net]
+    mem_limit: 1g
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U postgres -d capstone']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  kafka:
+    image: apache/kafka:3.9.1
+    environment:
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    networks: [core-net]
+    mem_limit: 1200m
+    healthcheck:
+      test: [CMD-SHELL, "KAFKA_HEAP_OPTS=-Xmx96m /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 8
+      start_period: 20s
+
+  minio:
+    image: pgsty/minio@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: day28-admin
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Run python scripts/lab.py init-env}
+    ports:
+      - "127.0.0.1:28103:9000"
+      - "127.0.0.1:28104:9001"
+    volumes:
+      - minio-data:/data
+    networks: [core-net]
+    mem_limit: 800m
+    healthcheck:
+      test: [CMD-SHELL, 'MC_HOST_day28="http://$$MINIO_ROOT_USER:$$MINIO_ROOT_PASSWORD@127.0.0.1:9000" mc ready day28']
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.3
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?Run python scripts/lab.py init-env}
+    ports:
+      - "127.0.0.1:28107:6333"
+    volumes:
+      - qdrant-data:/qdrant/storage
+    networks: [core-net]
+    mem_limit: 1g
+
+  vllm-embedding:
+    image: vllm/vllm-openai-cpu:v0.35.0
+    profiles: [models]
+    command:
+      - --model
+      - /models/paraphrase-multilingual-MiniLM-L12-v2
+      - --runner
+      - pooling
+      - --served-model-name
+      - embed
+      - --max-model-len
+      - "512"
+      - --dtype
+      - float32
+      - --enforce-eager
+    environment:
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      VLLM_CPU_KVCACHE_SPACE: "1"
+      OMP_NUM_THREADS: "4"
+      VLLM_CPU_OMP_THREADS_BIND: auto
+    volumes:
+      - ./models:/models:ro
+    networks: [models]
+    mem_limit: 5g
+    shm_size: 1g
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 15s
+      timeout: 6s
+      retries: 20
+      start_period: 45s
+
+  litellm:
+    image: ghcr.io/berriai/litellm:v1.111.0
+    profiles: [models]
+    command: ["--config", "/app/day28.yaml", "--port", "4000"]
+    env_file:
+      - path: .llm.env
+        required: false
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Run python scripts/lab.py init-env}
+      DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD:?Run python scripts/lab.py init-env}@postgres:5432/litellm
+    ports:
+      - "127.0.0.1:28108:4000"
+    volumes:
+      - ./infra/litellm/config.yaml:/app/day28.yaml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      vllm-embedding:
+        condition: service_healthy
+    networks: [core-net, agents-net, models]
+    mem_limit: 2g
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=4)"]
+      interval: 10s
+      timeout: 6s
+      retries: 12
+      start_period: 30s
+
+networks:
+  core-net:
+  agents-net:
+  obs-net:
+  sandbox-net:
+    internal: true
+  models:
+    internal: true
+
+volumes:
+  postgres-data:
+  kafka-data:
+  minio-data:
+  qdrant-data:
