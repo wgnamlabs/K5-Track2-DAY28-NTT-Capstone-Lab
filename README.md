@@ -18,7 +18,25 @@ Trên Linux hoặc WSL có thể dùng `make up`, `make verify`, `make status`. 
 
 - S3 lưu ở service `minio`, dùng image [PGSTY Silo tương thích MinIO](https://hub.docker.com/r/pgsty/minio) ghim digest vì image upstream không kéo được. Cổng API là 28103, console 28104, user `day28-admin`. Qdrant dùng cổng 28107 và header `api-key`. Các cổng bind localhost.
 - Để bật profile `models`, tạo `.llm.env` cục bộ với `LLM_API_KEY` của bạn và `LLM_MODEL=provider/model`. Dùng `make models` để tải embedding riêng, `make model-up` để khởi động gateway và embedding, `make verify-models` để gọi hai alias thật. Trên PowerShell dùng `python scripts/lab.py` với cùng tên lệnh. Trên Linux/WSL lưu `.llm.env` với quyền 600.
-- `make test` sẽ gọi `tests/run_acceptance.py` khi nhóm bàn giao bộ test. Ở mốc nền lệnh báo lỗi rõ ràng nếu file còn thiếu.
+- `make model-keys` tạo virtual key theo ngân sách cho Agent API, research-agent, Pipeline và MCP Knowledge. Lưu kết quả cục bộ tại `.work/litellm-keys.env`.
+
+## Sandbox, quan sát và kiểm thử
+
+Trên PowerShell chạy các lệnh dưới đây. Trên Linux/WSL có thể dùng các mục tiêu `make` cùng tên.
+
+```powershell
+python scripts/lab.py sandbox-up
+python scripts/lab.py verify-sandbox
+python scripts/lab.py observe-up
+python scripts/lab.py trace-up
+python scripts/lab.py verify-observe
+```
+
+- Agent API tham gia `sandbox-net`, dùng `http://sandbox-runner:8080/run` và `/probe` với bearer `SANDBOX_TOKEN`. Runner chọn `runsc` khi Docker đăng ký runtime đó; Docker Desktop dùng `runc`. Runner có quyền truy cập Docker socket phục vụ lab cục bộ. Container chạy code nhận image cố định, không mount host hay Docker socket và dùng network `none`.
+- Prometheus ở `127.0.0.1:28106`, Grafana ở `127.0.0.1:28105` (user `admin`, mật khẩu `GRAFANA_ADMIN_PASSWORD`). Pipeline, Agent API, research-agent và ba MCP server mở `/metrics` tại cổng **8080 trong container** và tham gia network phù hợp trong cấu hình Prometheus. Pipeline tăng `day28_pipeline_steps_total{step="bronze",outcome="ok"}` cả khi poll thành công nhưng nguồn rỗng. Panel lượt gọi tool dùng `day28_agent_tool_calls_total{tool}`.
+- Langfuse ở `http://localhost:28109`, tài khoản `admin@day28.local` và mật khẩu `LANGFUSE_ADMIN_PASSWORD`. Agent API gửi trace `agent-chat` đến `http://langfuse-web:3000` qua `obs-net` với cặp `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY`, đặt session `<sub>:<thread_id>`. LiteLLM dùng callback Langfuse OTel qua cùng project.
+- `verify-observe` kiểm tra 10 target, dashboard đã được provision và health Langfuse. Dùng bộ test chấp nhận để kiểm tra trace theo từng lượt và bộ kiểm CP6 để nghiệm thu panel có dữ liệu.
+- `make test` chạy toàn bộ bộ chấp nhận, in ID và thời gian mỗi lần, thoát mã lỗi nếu còn case thiếu hoặc không đạt. Với một case khi tích hợp dùng `python tests/run_acceptance.py --case sandbox_python` hoặc `--case multi_step_account_review`. Hai nhánh thêm các case của mình vào `tests/cases/` với hàm `check(lab)` cùng tên case trong đề.
 
 ## Bài toán
 

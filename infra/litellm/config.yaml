@@ -14,8 +14,9 @@ model_list:
       output_cost_per_token: 0
 
 litellm_settings:
-  success_callback: [prometheus]
-  failure_callback: [prometheus]
+  success_callback: [prometheus, langfuse_otel]
+  failure_callback: [prometheus, langfuse_otel]
+  turn_off_message_logging: true
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
