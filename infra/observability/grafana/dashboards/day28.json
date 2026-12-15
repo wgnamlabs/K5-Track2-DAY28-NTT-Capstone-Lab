@@ -210,7 +210,7 @@
         {
           "refId": "A",
           "expr": "time() - day28_pipeline_published_seconds",
-          "legendFormat": "Thời gian từ lần công bố",
+          "legendFormat": "Thời gian từ lần công bố"
         }
       ]
     },
