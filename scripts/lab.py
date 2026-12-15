@@ -198,7 +198,13 @@ def model_up():
 
 def sandbox_up():
     init_env()
-    subprocess.run(["docker", "pull", "python:3.12-slim"], cwd=ROOT, check=True)
+    image = "python:3.12-slim"
+    local = subprocess.run(
+        ["docker", "image", "inspect", image], cwd=ROOT,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    if local.returncode:
+        subprocess.run(["docker", "pull", image], cwd=ROOT, check=True)
     compose("--profile", "sandbox", "up", "-d", "--build", "--wait", "sandbox-runner")
 
 

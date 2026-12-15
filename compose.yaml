@@ -261,7 +261,7 @@ services:
     profiles: [trace]
     environment:
       REDISCLI_AUTH: ${REDIS_PASSWORD:-}
-    command: [sh, -ec, 'exec redis-server --requirepass "$$REDISCLI_AUTH" --appendonly yes --maxmemory 128mb --maxmemory-policy noeviction']
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-}", "--appendonly", "yes", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
     volumes:
       - redis-data:/data
     networks: [obs-net]
