@@ -324,9 +324,21 @@ def verify_observe(wait_seconds=0):
     if not password:
         raise RuntimeError("GRAFANA_ADMIN_PASSWORD is required. Run init-env first.")
     basic = base64.b64encode(f"admin:{password}".encode()).decode()
-    url = "http://127.0.0.1:28105/api/dashboards/uid/vin-day28"
-    with urlopen(Request(url, headers={"Authorization": "Basic " + basic}), timeout=10) as response:
-        panels = json.load(response)["dashboard"]["panels"]
+    request = Request("http://127.0.0.1:28105/api/dashboards/uid/vin-day28",
+                      headers={"Authorization": "Basic " + basic})
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        try:
+            with urlopen(request, timeout=10) as response:
+                panels = json.load(response)["dashboard"]["panels"]
+            break
+        except HTTPError as error:
+            if error.code != 404:
+                raise
+            # Grafana can report healthy before file provisioning writes the dashboard.
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Grafana has not provisioned the vin-day28 dashboard yet.") from error
+        time.sleep(2)
     if len(panels) < 12:
         raise RuntimeError(f"Grafana dashboard is missing panels ({len(panels)} found).")
     print(f"Grafana: provisioned dashboard has {len(panels)} panels.", flush=True)
