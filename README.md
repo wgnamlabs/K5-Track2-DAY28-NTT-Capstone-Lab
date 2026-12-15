@@ -29,11 +29,13 @@ python scripts/lab.py sandbox-up
 python scripts/lab.py verify-sandbox
 python scripts/lab.py observe-up
 python scripts/lab.py trace-up
+python scripts/lab.py verify-observe
 ```
 
 - Agent API tham gia `sandbox-net`, dùng `http://sandbox-runner:8080/run` và `/probe` với bearer `SANDBOX_TOKEN`. Runner chọn `runsc` khi Docker đăng ký runtime đó; Docker Desktop dùng `runc`. Runner có quyền truy cập Docker socket phục vụ lab cục bộ. Container chạy code nhận image cố định, không mount host hay Docker socket và dùng network `none`.
 - Prometheus ở `127.0.0.1:28106`, Grafana ở `127.0.0.1:28105` (user `admin`, mật khẩu `GRAFANA_ADMIN_PASSWORD`). Pipeline, Agent API, research-agent và ba MCP server mở `/metrics` tại cổng **8080 trong container** và tham gia network phù hợp trong cấu hình Prometheus. Pipeline tăng `day28_pipeline_steps_total{step="bronze",outcome="ok"}` cả khi poll thành công nhưng nguồn rỗng. Panel lượt gọi tool dùng `day28_agent_tool_calls_total{tool}`.
 - Langfuse ở `http://localhost:28109`, tài khoản `admin@day28.local` và mật khẩu `LANGFUSE_ADMIN_PASSWORD`. Agent API gửi trace `agent-chat` đến `http://langfuse-web:3000` qua `obs-net` với cặp `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY`, đặt session `<sub>:<thread_id>`. LiteLLM dùng callback Langfuse OTel qua cùng project.
+- `verify-observe` kiểm tra 10 target, dashboard đã được provision và health Langfuse. Dùng bộ test chấp nhận để kiểm tra trace theo từng lượt và bộ kiểm CP6 để nghiệm thu panel có dữ liệu.
 - `make test` chạy toàn bộ bộ chấp nhận, in ID và thời gian mỗi lần, thoát mã lỗi nếu còn case thiếu hoặc không đạt. Với một case khi tích hợp dùng `python tests/run_acceptance.py --case sandbox_python` hoặc `--case multi_step_account_review`. Hai nhánh thêm các case của mình vào `tests/cases/` với hàm `check(lab)` cùng tên case trong đề.
 
 ## Bài toán

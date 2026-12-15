@@ -1,4 +1,5 @@
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -236,6 +237,32 @@ def trace_up():
     compose("--profile", "trace", "up", "-d", "--wait", "--wait-timeout", "240", "langfuse-web", "langfuse-worker")
 
 
+def verify_observe():
+    with urlopen("http://127.0.0.1:28106/api/v1/targets?state=active", timeout=10) as response:
+        targets = json.load(response)["data"]["activeTargets"]
+    healthy = sum(target["health"] == "up" for target in targets)
+    down = ", ".join(target["labels"]["job"] for target in targets if target["health"] != "up")
+    print(f"Prometheus: {healthy}/{len(targets)} targets up.", flush=True)
+    if down:
+        print(f"Pending targets: {down}.", flush=True)
+
+    password = os.environ.get("GRAFANA_ADMIN_PASSWORD", read_env(ROOT / ".env").get("GRAFANA_ADMIN_PASSWORD"))
+    if not password:
+        raise RuntimeError("GRAFANA_ADMIN_PASSWORD is required. Run init-env first.")
+    basic = base64.b64encode(f"admin:{password}".encode()).decode()
+    url = "http://127.0.0.1:28105/api/dashboards/uid/vin-day28"
+    with urlopen(Request(url, headers={"Authorization": "Basic " + basic}), timeout=10) as response:
+        panels = json.load(response)["dashboard"]["panels"]
+    if len(panels) < 12:
+        raise RuntimeError(f"Grafana dashboard is missing panels ({len(panels)} found).")
+    print(f"Grafana: provisioned dashboard has {len(panels)} panels.", flush=True)
+    if healthy != 10 or len(targets) != 10:
+        raise RuntimeError("Full monitoring verification requires all ten targets.")
+    with urlopen("http://localhost:28109/api/public/health", timeout=10):
+        pass
+    print("Langfuse: web health check passed.", flush=True)
+
+
 def platform_status(action):
     profiles = ("--profile", "models", "--profile", "sandbox", "--profile", "observability", "--profile", "trace")
     compose(*profiles, *action)
@@ -338,6 +365,7 @@ def main():
         "verify-sandbox": verify_sandbox,
         "observe-up": observe_up,
         "trace-up": trace_up,
+        "verify-observe": verify_observe,
         "test": test,
         "stop": lambda: platform_status(["stop"]),
         "status": lambda: platform_status(["ps", "-a"]),
