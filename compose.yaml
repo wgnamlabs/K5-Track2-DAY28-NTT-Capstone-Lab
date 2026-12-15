@@ -87,6 +87,49 @@ services:
       retries: 8
       start_period: 20s
 
+  connect:
+    image: quay.io/debezium/connect:3.2.0.Final
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: day28-connect
+      CONFIG_STORAGE_TOPIC: _connect_configs
+      OFFSET_STORAGE_TOPIC: _connect_offsets
+      STATUS_STORAGE_TOPIC: _connect_status
+      CONFIG_STORAGE_REPLICATION_FACTOR: "1"
+      OFFSET_STORAGE_REPLICATION_FACTOR: "1"
+      STATUS_STORAGE_REPLICATION_FACTOR: "1"
+      CONNECT_CONFIG_PROVIDERS: env
+      CONNECT_CONFIG_PROVIDERS_ENV_CLASS: org.apache.kafka.common.config.provider.EnvVarConfigProvider
+      CDC_PASSWORD: ${CDC_PASSWORD:?Run python scripts/lab.py init-env}
+      HEAP_OPTS: "-Xms256m -Xmx768m"
+    ports:
+      - "127.0.0.1:28115:8083"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks: [core-net]
+    mem_limit: 1300m
+    healthcheck:
+      test: [CMD-SHELL, "curl -fsS http://127.0.0.1:8083/connectors >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 30s
+
+  register-cdc:
+    image: quay.io/debezium/connect:3.2.0.Final
+    profiles: [setup]
+    entrypoint: ["sh", "/debezium/register.sh"]
+    volumes:
+      - ./infra/debezium:/debezium:ro
+    depends_on:
+      connect:
+        condition: service_healthy
+    networks: [core-net]
+    restart: "no"
+
   minio:
     image: pgsty/minio@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
     command: ["server", "/data", "--console-address", ":9001"]
