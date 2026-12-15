@@ -6,6 +6,9 @@ Parsed five observability YAML files plus the Grafana dashboard JSON.
 Found 10 configured scrape jobs and 12 dashboard panels.
 Parsed all 22 PromQL expressions used by the SLO rules and dashboard.
 Redis accepted an authenticated ping and denied an unauthenticated ping.
+Promtool rule tests passed for idle/stalled pipeline and scrape recovery.
+Prometheus reported 3/10 targets up: prometheus, qdrant and sandbox-runner.
+Grafana provisioned the Day 28 dashboard with 12 panels.
 
-This checks the configuration and Redis authentication. For full CP6, verify
-live targets, panel data, alerts and Langfuse tool spans after integration.
+For full CP6, verify the remaining live targets, panel data and Langfuse tool
+spans after integration.
