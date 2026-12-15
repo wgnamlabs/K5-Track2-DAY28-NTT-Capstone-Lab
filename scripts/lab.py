@@ -59,13 +59,6 @@ def init_env():
     try:
         fd = os.open(ROOT / ".env", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
-        # Keep existing secrets; only append variables added to .env.example since.
-        existing = read_env(ROOT / ".env")
-        missing = [line for line in lines[1:] if line.partition("=")[0] not in existing]
-        if missing:
-            with (ROOT / ".env").open("a", encoding="utf-8") as env_file:
-                env_file.write("\n".join(missing) + "\n")
-            print(f"Added {len(missing)} new variables to .env.", flush=True)
         return
     with os.fdopen(fd, "w", encoding="utf-8") as env_file:
         env_file.write("\n".join(lines) + "\n")
