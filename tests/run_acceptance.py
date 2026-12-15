@@ -96,10 +96,10 @@ class Lab:
                 if trace.get("name") != "agent-chat" or trace.get("sessionId") != session:
                     continue
                 if not expected:
-                    return
+                    return trace["id"]
                 detail = self.request(f"{base}/{trace['id']}", authorization=basic)
                 if expected <= {item.get("name") for item in detail.get("observations", []) if isinstance(item, dict)}:
-                    return
+                    return trace["id"]
             if attempt < 19:
                 time.sleep(2)
         raise AssertionError("Langfuse did not receive agent-chat with the expected tool spans")

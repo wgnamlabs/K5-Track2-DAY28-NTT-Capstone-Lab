@@ -4,7 +4,7 @@ Bổ sung cho [DATA-SPEC.md](DATA-SPEC.md). Tài liệu này mô tả phần đ�
 
 ## Lệnh
 
-Chạy sau `python scripts/lab.py up`. Trên Windows có thể thay `python` bằng `py -3.12`.
+Chạy sau `python scripts/lab.py core-up`. Trên Windows có thể thay `python` bằng `py -3.12`.
 
 ```powershell
 python scripts/data.py seed           # migrate + nạp seed 28 + kiểm
@@ -15,6 +15,7 @@ python scripts/data.py verify         # so Postgres với seed, kiểm publicati
 
 - `migrate` chạy các file `infra/postgres/migrations/*.sql` theo thứ tự và ghi vào `public.schema_migrations`. Migration idempotent nên chạy được trên volume mới lẫn volume cũ.
 - `load` sinh bộ seed vào `.work/seed/<seed>/` rồi đưa ba bảng nguồn về đúng bằng seed trong một transaction. Dòng chỉ được cập nhật khi nội dung khác, nên nạp lại cùng seed không đổi dòng nào và không sinh sự kiện CDC. Dòng ngoài seed, ví dụ yêu cầu do agent tạo khi thử, bị xóa và đi qua CDC như một lần xóa bình thường.
+- `bootstrap` được gọi trong `make up` và chỉ nạp seed vào cơ sở dữ liệu mới. Dùng lệnh `seed --seed <n>` khi chủ động muốn đặt lại bộ dữ liệu thử.
 - `verify` tính sha256 trên nội dung từng bảng trong Postgres và so với `manifest.json` của seed. Lệnh này cũng kiểm publication có đủ 3 bảng, không khách nào vượt trần, mọi số tiền là bội của 1.000.000, đủ 8 vùng và quyền của các role.
 
 ## Bảng nguồn (database `capstone`)

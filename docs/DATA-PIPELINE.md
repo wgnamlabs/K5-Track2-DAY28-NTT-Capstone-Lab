@@ -5,18 +5,14 @@ Hợp đồng chung nằm ở [API-SPEC.md](API-SPEC.md) và [DATA-SPEC.md](DATA
 ## Chạy
 
 ```powershell
-python scripts/lab.py up                       # nền: postgres, kafka, minio, qdrant
-python scripts/data.py seed                    # migration + seed 28
-python scripts/data.py cdc                     # Debezium + snapshot
-docker compose up -d --wait pipeline airflow   # pipeline, airflow-scheduler, airflow
-python scripts/lab.py model-up                 # LiteLLM + vllm-embedding, cần cho docs_embed
-python tests/data/check_cp3.py                 # 6 tự kiểm CP3, xong trả nguồn về seed
-python tests/run_acceptance.py --case crm_lookup --case gold_revenue_lineage --case policy_grounded  # cần agent-api (CP4–CP5)
+python scripts/lab.py up
+python tests/data/check_cp3.py
+python tests/run_acceptance.py --case crm_lookup --case gold_revenue_lineage --case policy_grounded
 ```
 
 Airflow chạy ở `http://127.0.0.1:28102` với user `admin` và mật khẩu `AIRFLOW_ADMIN_PASSWORD` trong `.env`. Pipeline nghe ở cổng 8080 trong container (`pipeline:8080`, khớp job Prometheus) và ở `http://127.0.0.1:28116` trên host, dùng header `Authorization: Bearer <PIPELINE_TOKEN>`.
 
-Biến mới: `AIRFLOW_ADMIN_PASSWORD`, `AIRFLOW_SECRET_KEY`. Từ PR #3, `python scripts/lab.py init-env` hoặc `up` tự thêm biến còn thiếu vào `.env` đã có mà không đổi bí mật cũ. Có thể đặt thêm `PIPELINE_LITELLM_KEY` nếu muốn dùng virtual key có ngân sách riêng; nếu không đặt, pipeline dùng master key.
+`up` tự thêm `AIRFLOW_ADMIN_PASSWORD`, `AIRFLOW_SECRET_KEY` và các bí mật còn thiếu vào `.env`. Pipeline dùng virtual key giới hạn vào alias `embed`, do `model-keys` cấp khi khởi động. Chạy bộ CP3 với dữ liệu lab riêng vì bài kiểm thay đổi nguồn để kiểm tra Airflow và CDC.
 
 ## Luồng và bất biến
 
@@ -30,7 +26,7 @@ Biến mới: `AIRFLOW_ADMIN_PASSWORD`, `AIRFLOW_SECRET_KEY`. Từ PR #3, `pytho
 | `docs_bronze` | `data/documents/*.json` → `bronze/documents` | mỗi tài liệu có `revision = sha256` nội dung; chỉ nối revision mới hoặc thao tác xóa |
 | `docs_silver` | → `silver/documents` | bản mới nhất theo `doc_id`, bỏ tài liệu đã xóa |
 | `docs_contract` | → báo cáo | 6 kiểm tra tài liệu (id, trường, `min_role`, `category`) |
-| `docs_embed` | → Qdrant `docs` (384 chiều, cosine; index `doc_id`, `category`, `min_role`) | mỗi tài liệu cắt thành đoạn ~350 ký tự kèm tiêu đề; chỉ embed lại tài liệu đổi revision; xóa point của tài liệu đã bỏ; point id suy ra từ `doc_id#chunk` |
+| `docs_embed` | → Qdrant `docs` (384 chiều, cosine; index `doc_id`, `category`, `min_role`) | mỗi tài liệu cắt thành đoạn ~350 ký tự kèm tiêu đề; embed lại tài liệu khi revision hoặc backend embedding đổi; xóa point cũ khi bản thay thế đã được ghi |
 
 Mọi trạng thái đều nằm trong `s3://lake`, gồm Delta, manifest, `state/`, `contracts/` và `lineage/`. Mỗi bước ghi OpenLineage `START`, rồi `COMPLETE` hoặc `FAIL`, vào `lineage/YYYYMMDD/`. Sự kiện `COMPLETE` có `rowCount` cho đầu ra, kèm `gold_version` ở bước gold và publish.
 
@@ -79,4 +75,4 @@ Khách được chọn ngẫu nhiên, không hardcode. Bộ chạy có thể đ�
 
 - Pipeline dùng tài khoản root của MinIO, chưa có user S3 riêng.
 - Envelope sai được đưa vào `quarantine/cdc`. Sự kiện CDC tới sau vẫn được xử lý bình thường.
-- Topic Kafka bị tạo lại (volume Kafka mới nhưng MinIO giữ dữ liệu cũ) được nhận ra khi offset cao nhất nhỏ hơn vị trí đã đọc; khi đó bronze đọc lại từ đầu.
+- Khi phát hiện Kafka và MinIO lệch trạng thái offset, bước Bronze báo lỗi để tránh đọc thiếu hoặc ghi trùng. Khi phục hồi, dùng cặp volume từ cùng bản sao lưu hoặc dựng một bộ volume mới cho môi trường thử.

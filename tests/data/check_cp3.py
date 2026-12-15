@@ -10,8 +10,8 @@
 5. search   : "Ai được phê duyệt hạn mức tín dụng?" finds the approval policy; role filter works
 6. lineage  : publish COMPLETE events carry rowCount and gold_version
 
-Accounts are chosen at random from Postgres: nothing is hardcoded. Afterwards the source
-is restored to the seed (scripts/data.py load) unless --no-restore is given.
+Accounts are chosen at random from Postgres. Only the touched credit values
+are restored unless --no-restore is given.
 """
 
 import argparse
@@ -36,6 +36,7 @@ QDRANT = "http://127.0.0.1:28107"
 LITELLM = "http://127.0.0.1:28108"
 FRESHNESS_TIMEOUT = 240
 FAILURES = []
+ORIGINAL_CREDITS = {}
 
 
 def http(method, url, body=None, headers=None):
@@ -99,6 +100,10 @@ def random_account():
 
 
 def set_credit(account_id, value):
+    if account_id not in ORIGINAL_CREDITS:
+        original = psql(query=f"SELECT credit_vnd, updated_at::text FROM crm.accounts "
+                              f"WHERE id = '{account_id}'").strip().split("|")
+        ORIGINAL_CREDITS[account_id] = int(original[0]), original[1]
     psql(query=f"UPDATE crm.accounts SET credit_vnd = {value} WHERE id = '{account_id}'")
 
 
@@ -187,11 +192,13 @@ COMMIT;""")
     def present():
         status, body = facts(account_id)
         return body if status == 200 else None
-    body, seconds = wait(present, f"{account_id} in Gold")
-    check(body["confirmed_orders"] == 1 and body["confirmed_total_vnd"] == 7 * MILLION,
-          f"{account_id} in Gold v{body['gold_version']} after {seconds:.0f}s: confirmed_orders=1, total=7000000")
-    psql(script=f"BEGIN; DELETE FROM erp.orders WHERE id = '{order_id}'; "
-                f"DELETE FROM crm.accounts WHERE id = '{account_id}'; COMMIT;")
+    try:
+        body, seconds = wait(present, f"{account_id} in Gold")
+        check(body["confirmed_orders"] == 1 and body["confirmed_total_vnd"] == 7 * MILLION,
+              f"{account_id} in Gold v{body['gold_version']} after {seconds:.0f}s: confirmed_orders=1, total=7000000")
+    finally:
+        psql(script=f"BEGIN; DELETE FROM erp.orders WHERE id = '{order_id}'; "
+                    f"DELETE FROM crm.accounts WHERE id = '{account_id}'; COMMIT;")
     _, seconds = wait(lambda: facts(account_id)[0] == 404, f"{account_id} removed from Gold")
     check(True, f"{account_id} deleted -> /facts 404 at gold_version {gold_version()} after {seconds:.0f}s")
     check(gold_version() > before, "gold_version increased")
@@ -254,7 +261,8 @@ def check_search():
     approval = next((doc for doc in sources_by_title() if "phê duyệt" in doc["title"].casefold()
                      and doc["category"] == "credit"), None)
     if approval:
-        check(hits[0][0] == approval["id"], f"top hit is the approval policy {approval['id']} ({approval['title']})")
+        check(bool(hits) and hits[0][0] == approval["id"],
+              f"top hit is the approval policy {approval['id']} ({approval['title']})")
     restricted = next(doc for doc in sources_by_title() if doc["min_role"] == "analyst")
     viewer_hits = search(restricted["title"], ["viewer"], limit=10)
     analyst_hits = search(restricted["title"], ["viewer", "analyst"], limit=3)
@@ -270,7 +278,8 @@ def check_lineage():
     check(bool(publishes), f"{len(body['events'])} recent events, {len(publishes)} publish COMPLETE")
     if publishes:
         output = publishes[0]["outputs"][0]
-        check(output["facets"]["outputStatistics"]["rowCount"] > 0 and publishes[0]["run"]["facets"]["day28"].get("gold_version"),
+        check(output["facets"]["outputStatistics"]["rowCount"] > 0
+              and publishes[0]["run"]["facets"]["day28"].get("gold_version") is not None,
               f"publish COMPLETE: rowCount={output['facets']['outputStatistics']['rowCount']}, "
               f"gold_version={publishes[0]['run']['facets']['day28'].get('gold_version')}")
     failed = [event for event in body["events"] if event["eventType"] == "FAIL"]
@@ -295,9 +304,13 @@ def main():
             except Exception as error:  # report and continue with the next check
                 check(False, f"{name}: {type(error).__name__}: {error}")
     finally:
-        if not args.no_restore:
-            from data import DEFAULT_SEED, load
-            load(argparse.Namespace(seed=DEFAULT_SEED))
+        if not args.no_restore and ORIGINAL_CREDITS:
+            statements = [
+                f"UPDATE crm.accounts SET credit_vnd = {credit}, updated_at = '{updated}' WHERE id = '{account}';"
+                for account, (credit, updated) in ORIGINAL_CREDITS.items()
+            ]
+            psql(script="\n".join(["BEGIN;", *statements, "COMMIT;"]))
+            print(f"Restored {len(ORIGINAL_CREDITS)} account credit values.")
     print(f"\nCP3 checks: {len(FAILURES)} failed" + ("" if not FAILURES else ": " + "; ".join(FAILURES)))
     return 1 if FAILURES else 0
 

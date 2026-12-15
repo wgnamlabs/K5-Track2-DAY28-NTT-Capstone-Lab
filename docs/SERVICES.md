@@ -11,20 +11,20 @@ Phiên bản đã kiểm chứng. Dùng đúng tag (hoặc cao hơn nếu bạn 
 | airflow + scheduler | `apache/airflow:2.11.1-python3.11`, LocalExecutor, metadata trong Postgres db `airflow` | 28102 | 1.8 GiB mỗi cái | `/health` |
 | pipeline | tự build (Python 3.12: DuckDB, deltalake, pyarrow, FastAPI; gọi embed qua LiteLLM) | 28116 | 2 GiB | `/health` |
 | minio | image S3-compatible bất kỳ ghim phiên bản (bucket `lake`, `artifacts`, `langfuse`) | 28103 / 28104 | 0.8 GiB | live |
-| qdrant | `qdrant/qdrant:v1.20.3` (bật API key) | 28107 | 1 GiB | (image không có curl: dùng healthcheck bên ngoài) |
+| qdrant | `qdrant/qdrant:v1.20.3` (bật API key) | 28107 | 1 GiB | `/readyz`; `make verify` kiểm thêm API key |
 | vllm-embedding | `vllm/vllm-openai-cpu:v0.35.0` (hoặc bản CUDA nếu có GPU NVIDIA), `--runner pooling`, `--served-model-name embed`, `--max-model-len 512`, mô hình đa ngôn ngữ 384 chiều mount từ `./models`, mạng nội bộ `models` | không publish | 5 GiB (đo ~3,5 GiB) | `GET /health` (khởi động chậm: `start_period` >= 30 s) |
 | litellm | `ghcr.io/berriai/litellm:v1.111.0` (DB `litellm`) | 28108 | 2 GiB | `/health/liveliness` |
 | mcp-data / mcp-knowledge / mcp-actions | tự build (Python, MCP SDK, streamable HTTP) | 28112 / 28113 / 28114 | 384 MiB | `/health` |
-| research-agent | tự build (a2a-sdk) | 28111 | 384 MiB | `/health` |
+| research-agent | tự build (FastAPI, A2A JSON-RPC) | 28111 | 384 MiB | `/health` |
 | sandbox-runner | tự build (FastAPI + Docker SDK) | không | 384 MiB | `/health` |
-| agent-api | tự build (FastAPI, LangChain `create_agent`, LangGraph checkpoint Postgres) | 28101 | 512 MiB | `/health` |
+| agent-api | tự build (FastAPI, LangGraph, lưu thread và checkpoint trong Postgres) | 28101 | 512 MiB | `/health` |
 | clickhouse | `clickhouse/clickhouse-server:25.8.33.6-alpine` | không | 3 GiB (có thể giảm) | ping |
 | redis | `redis:7.2.11-alpine` (có mật khẩu) | không | 256 MiB | ping |
-| langfuse-web / worker | `langfuse/langfuse:3.227.1`, `langfuse/langfuse-worker:3.227.1` | 28109 / không | 3 GiB / 1.5 GiB | `/api/public/health` |
-| prometheus | `prom/prometheus:v3.5.0` | 28106 | 512 MiB | |
+| langfuse-web / worker | `langfuse/langfuse:3.227.1`, `langfuse/langfuse-worker:3.227.1` | 28109 / không | 1,5 GiB / 1 GiB | Web `/api/public/health`, worker HTTP nội bộ cổng 3030 |
+| prometheus | `prom/prometheus:v3.5.0` | 28106 | 512 MiB | `/-/ready` |
 | grafana | `grafana/grafana:12.1.1` | 28105 | 512 MiB | `/api/health` |
 
-Tổng thực đo ~9–10 GiB sau 6 giờ chạy (vllm-embedding là service lớn nhất). Docker Desktop cấp **>= 12 GiB RAM, 6 CPU**; laptop 16 GiB là mức tối thiểu thực tế.
+Đề bài dùng mốc tham khảo ~9–10 GiB cho stack vLLM. Cấp cho Docker **ít nhất 12 GiB RAM và 6 CPU** với profile mặc định. Xem cấu hình máy và số đo thực tế của nhóm trong [báo cáo](../submission/REPORT.md).
 
 ## Cơ sở dữ liệu và vai trò Postgres
 
@@ -37,6 +37,8 @@ DB: `capstone` (CRM/ERP/serving), `airflow`, `litellm`, `langfuse`, `agent`. Vai
 ## Mô hình ngôn ngữ
 
 Một alias duy nhất `llm` trong LiteLLM, trỏ tới **mô hình của nhóm tự chọn** (OpenRouter, OpenAI, Anthropic... mọi nhà cung cấp LiteLLM hỗ trợ). **Giảng viên không cấp API key**: nhóm tự mua/đăng ký và tự chịu chi phí. Yêu cầu mô hình: hỗ trợ **tool/function calling**, hiểu tiếng Việt tốt, context >= 32k. Gợi ý: hạng nhỏ-rẻ như Claude Haiku, GPT-4o-mini hoặc tương đương (hệ tham chiếu dùng Claude Haiku). Mô hình quá yếu sẽ rớt các case 4, 5, 10. Khóa đặt trong `.llm.env` (quyền 600, gitignored), chỉ LiteLLM đọc. Mỗi service dùng **virtual key riêng** của LiteLLM có ngân sách (agent-api 1.0 USD, research-agent 0.5 USD là mức tham khảo). Chi phí mỗi lần chạy bộ test chấp nhận ~0.02–0.06 USD.
+
+Profile local chạy `llm` qua Ollama trên host và giữ alias `embed` qua máy chủ MiniLM ONNX trong Docker. Prometheus dùng virtual key chỉ có quyền đọc metrics. [Cách bật profile local](../README.md#chạy-local-với-ollama).
 
 ## Makefile bắt buộc (tên mục tiêu)
 

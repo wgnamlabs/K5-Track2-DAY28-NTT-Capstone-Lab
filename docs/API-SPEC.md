@@ -29,9 +29,9 @@ Tài liệu có `min_role`: người gọi chỉ thấy tài liệu có `min_rol
 | `GET /health` | `{"status":"ok"}` |
 | `POST /auth/login` | `{username,password}` (user `analyst`, `viewer`) -> `{access_token, token_type, role}`; sai -> 401 |
 | `POST /chat` | `{message, thread_id?}` -> `{thread_id, status: "done"\|"approval_required", answer, tool_calls:[tên ngắn], denied_tools:[...], interrupt?:{action, account_id, requested_vnd, reason, message}}` |
-| `POST /chat/resume` | `{thread_id, approve: bool}` -> như `/chat`; **chỉ analyst/admin**, viewer -> 403 |
+| `POST /chat/resume` | `{thread_id, approve: bool}` -> như `/chat` và có thêm `approval` chứa trạng thái quyết định, mã yêu cầu nếu đã ghi. Chỉ analyst/admin được duyệt thread của chính mình. Viewer nhận 403. |
 | `GET /threads/{id}` | -> `{thread_id, messages:n, checkpoint_id, last:[...]}`; 404 nếu không phải thread của bạn |
-| `POST /tools/call` | `{tool, args}` -> `{tool, result}`; thiếu quyền -> **403**, tool lạ -> 404 (dùng để bộ test đối chiếu sự thật) |
+| `POST /tools/call` | `{tool, args}` -> `{tool, result}`. Thiếu quyền hoặc gọi thẳng công cụ ghi trả 403, tool lạ trả 404. |
 | `GET /sandbox/probe` | -> `{kernel, runtime}` |
 | `GET /metrics` | Prometheus |
 
@@ -46,6 +46,8 @@ Tài liệu có `min_role`: người gọi chỉ thấy tài liệu có `min_rol
 | mcp-actions (28114) | `create_credit_request(account_id, requested_vnd, reason, idempotency_key)` | idempotent; `0 < requested_vnd <= 5.000.000.000`; `idempotency_key` 8-80 ký tự; id `R-<số>` suy ra từ key; tài khoản không tồn tại -> lỗi; trả `{request_id, status, created, idempotent_replay}` |
 
 Docstring mỗi tool là hợp đồng với mô hình: viết rõ khi nào dùng, tham số, quyền.
+
+Khi người có quyền chọn duyệt, Agent API chuyển tiếp JWT người dùng và bằng chứng ngắn hạn qua LiteLLM tới MCP Actions. MCP kiểm cả hai và ràng buộc bằng chứng với người dùng, mã khách, khoản tiền, lý do và khóa idempotency. Yêu cầu lặp có cùng các giá trị trả lại mã ERP đã có.
 
 ## pipeline (28116, bearer `PIPELINE_TOKEN`)
 

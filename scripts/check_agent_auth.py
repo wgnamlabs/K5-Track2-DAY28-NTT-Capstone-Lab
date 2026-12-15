@@ -1,122 +1,94 @@
-"""Live CP4 smoke check for viewer CRM access and ERP denial at both boundaries."""
+"""Check the live JWT, MCP and LiteLLM boundaries after starting the lab."""
 
-from __future__ import annotations
-
-import asyncio
-import argparse
+import json
 import os
-from pathlib import Path
-import subprocess
-import sys
-import time
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
-import httpx
-from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
+from lab import KEYS_FILE, ROOT, read_env
 
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def load_local_env() -> None:
-    path = ROOT / ".env"
-    if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if "=" in line and not line.lstrip().startswith("#"):
-                key, value = line.split("=", 1)
-                os.environ.setdefault(key.strip(), value.strip())
+AGENT = os.getenv("AGENT_API_URL", "http://127.0.0.1:28101").rstrip("/")
+GATEWAY = os.getenv("LITELLM_URL", "http://127.0.0.1:28108").rstrip("/")
+URLS = {
+    "data": os.getenv("MCP_DATA_URL", "http://127.0.0.1:28112/mcp"),
+    "knowledge": os.getenv("MCP_KNOWLEDGE_URL", "http://127.0.0.1:28113/mcp"),
+    "actions": os.getenv("MCP_ACTIONS_URL", "http://127.0.0.1:28114/mcp"),
+}
 
 
-async def main() -> None:
-    load_local_env()
-    base = os.getenv("AGENT_API_URL", "http://127.0.0.1:28101")
-    mcp_url = os.getenv("MCP_DATA_URL", "http://127.0.0.1:28112/mcp")
-    async with httpx.AsyncClient(timeout=10) as client:
-        bad_login = await client.post(f"{base}/auth/login", json={
-            "username": "viewer", "password": "incorrect-password"
-        })
-        assert bad_login.status_code == 401, bad_login.text
-        login = await client.post(f"{base}/auth/login", json={
-            "username": "viewer", "password": os.environ["VIEWER_PASSWORD"]
-        })
-        login.raise_for_status()
-        token = login.json()["access_token"]
-        headers = {"Authorization": f"Bearer {token}"}
+def post(url, body, headers=None, expected=200):
+    request = Request(url, data=json.dumps(body).encode(),
+                      headers={"Content-Type": "application/json", **(headers or {})})
+    try:
+        response = urlopen(request, timeout=20)
+    except HTTPError as error:
+        if error.code != expected:
+            raise AssertionError(f"{url}: expected HTTP {expected}, got {error.code}") from None
+        return json.load(error)
+    with response:
+        assert response.status == expected, f"{url}: expected HTTP {expected}, got {response.status}"
+        if response.headers.get_content_type() == "text/event-stream":
+            for line in response:
+                if line.startswith(b"data:"):
+                    event = json.loads(line[5:])
+                    if event.get("id") == body.get("id"):
+                        return event
+            raise AssertionError(f"{url}: no matching MCP event")
+        return json.load(response)
 
-        crm = await client.post(f"{base}/tools/call", headers=headers,
-                                json={"tool": "read_crm", "args": {}})
-        assert crm.status_code == 200 and crm.json()["result"]["count"] > 0, crm.text
-        api_erp = await client.post(f"{base}/tools/call", headers=headers,
-                                    json={"tool": "read_erp", "args": {}})
-        assert api_erp.status_code == 403, api_erp.text
-        analyst_login = await client.post(f"{base}/auth/login", json={
-            "username": "analyst", "password": os.environ["ANALYST_PASSWORD"]
-        })
-        analyst_login.raise_for_status()
-        analyst_headers = {"Authorization": f"Bearer {analyst_login.json()['access_token']}"}
-        analyst_erp = await client.post(f"{base}/tools/call", headers=analyst_headers,
-                                        json={"tool": "read_erp", "args": {}})
-        assert analyst_erp.status_code == 200, analyst_erp.text
 
-    async with streamablehttp_client(mcp_url, headers=headers, terminate_on_close=False) as (read, write, _):
-        async with ClientSession(read, write) as session:
-            await session.initialize()
-            crm_result = await session.call_tool("read_crm", {})
-            assert not crm_result.isError, crm_result
-            erp_result = await session.call_tool("read_erp", {})
-            assert erp_result.isError, "viewer unexpectedly received read_erp data"
+def rpc(url, method, token=None, params=None, headers=None):
+    options = {"Accept": "application/json, text/event-stream", **(headers or {})}
+    if token:
+        options["Authorization"] = f"Bearer {token}"
+    return post(url, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}, options)
 
-    async with streamablehttp_client(mcp_url, headers=analyst_headers, terminate_on_close=False) as (read, write, _):
-        async with ClientSession(read, write) as session:
-            await session.initialize()
-            erp_result = await session.call_tool("read_erp", {})
-            assert not erp_result.isError, erp_result
 
-    print("PASS: viewer read_crm allowed by Agent API and MCP")
-    print("PASS: viewer read_erp denied by Agent API (403) and MCP (tool error)")
-    print("PASS: analyst read_erp allowed by Agent API and MCP; invalid login rejected")
+def tool(url, name, token=None, arguments=None, headers=None):
+    return rpc(url, "tools/call", token, {"name": name, "arguments": arguments or {}}, headers)["result"]
+
+
+def main():
+    env = read_env(ROOT / ".env") | os.environ
+    keys = read_env(KEYS_FILE) | os.environ
+    login = AGENT + "/auth/login"
+    post(login, {"username": "viewer", "password": "incorrect-password"}, expected=401)
+    token = {user: post(login, {"username": user, "password": env[f"{user.upper()}_PASSWORD"]})["access_token"]
+             for user in ("viewer", "analyst")}
+    viewer_header = {"Authorization": f"Bearer {token['viewer']}"}
+    api_tool = AGENT + "/tools/call"
+    crm = post(api_tool, {"tool": "read_crm", "args": {"limit": 1}}, viewer_header)
+    assert crm["result"]["count"] == 1
+    post(api_tool, {"tool": "read_erp", "args": {}}, viewer_header, expected=403)
+    assert tool(URLS["data"], "read_erp", token["viewer"])["isError"]
+    assert not tool(URLS["data"], "read_erp", token["analyst"], {"limit": 1}).get("isError")
+    assert tool(URLS["data"], "read_crm")["isError"]
+    print("PASS: viewer/analyst rights at Agent API and MCP; missing authentication rejected")
+
+    for server, count in {"data": 5, "knowledge": 2, "actions": 1}.items():
+        assert len(rpc(URLS[server], "tools/list", token["analyst"])["result"]["tools"]) == count
+    print("PASS: MCP inventory 5 data + 2 knowledge + 1 action")
+
+    arguments = {"account_id": crm["result"]["rows"][0]["id"], "requested_vnd": 1000000,
+                 "reason": "MCP approval check", "idempotency_key": "mcp-check-before-approval"}
+    error = tool(URLS["actions"], "create_credit_request", token["analyst"], arguments)
+    assert error["isError"] and "approval required" in json.dumps(error)
+    print("PASS: MCP Actions requires approval even for analyst")
+
+    headers = {"x-litellm-api-key": f"Bearer {keys['AGENT_LITELLM_KEY']}",
+               "x-mcp-data-authorization": viewer_header["Authorization"]}
+    gateway = f"{GATEWAY}/data/mcp"
+    assert not tool(gateway, "data-read_crm", token["viewer"], {"limit": 1}, headers).get("isError")
+    assert tool(gateway, "data-read_erp", token["viewer"], headers=headers)["isError"]
+    print("PASS: LiteLLM MCP forwards the user JWT and preserves viewer denial")
+
+    restricted = {"doc_id": "DOC-CREDIT-08"}
+    post(api_tool, {"tool": "get_document", "args": restricted}, viewer_header, expected=403)
+    visible = post(api_tool, {"tool": "get_document", "args": restricted},
+                   {"Authorization": f"Bearer {token['analyst']}"})
+    assert visible["result"]["min_role"] == "analyst"
+    print("PASS: role filter also applies to direct document lookup")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--local", action="store_true", help="start both services locally for this check")
-    options = parser.parse_args()
-    load_local_env()
-    children: list[subprocess.Popen] = []
-    if options.local:
-        service_dir = ROOT / "services" / "agent"
-        for module, args in (
-            ("agent_api:app", ["-m", "uvicorn", "agent_api:app", "--host", "127.0.0.1", "--port", "28101"]),
-            (None, ["mcp_data.py"]),
-        ):
-            child_env = os.environ.copy()
-            if module is None:
-                child_env["MCP_PORT"] = "28112"
-            else:
-                child_env["AGENT_API_URL"] = "http://127.0.0.1:28101"
-            children.append(subprocess.Popen([sys.executable, *args], cwd=service_dir, env=child_env))
-        os.environ["AGENT_API_URL"] = "http://127.0.0.1:28101"
-        os.environ["MCP_DATA_URL"] = "http://127.0.0.1:28112/mcp"
-        try:
-            deadline = time.monotonic() + 30
-            while time.monotonic() < deadline:
-                if any(child.poll() is not None for child in children):
-                    raise RuntimeError("a local service exited before becoming ready")
-                try:
-                    httpx.get("http://127.0.0.1:28101/health", timeout=1).raise_for_status()
-                    httpx.get("http://127.0.0.1:28112/health", timeout=1).raise_for_status()
-                    break
-                except httpx.HTTPError:
-                    time.sleep(0.25)
-            else:
-                raise TimeoutError("local services did not become ready in 30 seconds")
-            asyncio.run(main())
-        finally:
-            for child in children:
-                child.terminate()
-            for child in children:
-                try:
-                    child.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    child.kill()
-    else:
-        asyncio.run(main())
+    main()

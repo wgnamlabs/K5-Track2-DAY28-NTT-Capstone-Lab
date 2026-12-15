@@ -10,7 +10,7 @@
   "panels": [
     {
       "id": 1,
-      "title": "C?ng thu th?p metrics",
+      "title": "Trạng thái thu thập metrics",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -38,7 +38,7 @@
     },
     {
       "id": 2,
-      "title": "T? l? chat th?nh c?ng trong 1 gi?",
+      "title": "Tỷ lệ chat thành công trong 1 giờ",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -66,7 +66,7 @@
     },
     {
       "id": 3,
-      "title": "?? tr? P95 agent v? LiteLLM",
+      "title": "Độ trễ P95 của Agent và LiteLLM",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -99,7 +99,7 @@
     },
     {
       "id": 4,
-      "title": "Chi ph? m? h?nh",
+      "title": "Chi phí mô hình",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -127,7 +127,7 @@
     },
     {
       "id": 5,
-      "title": "Token v?o v? ra m?i gi?y",
+      "title": "Token vào và ra mỗi giây",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -149,7 +149,7 @@
         {
           "refId": "A",
           "expr": "sum(rate(litellm_input_tokens_metric_total[5m]))",
-          "legendFormat": "V?o"
+          "legendFormat": "Vào"
         },
         {
           "refId": "B",
@@ -160,7 +160,7 @@
     },
     {
       "id": 6,
-      "title": "Phi?n b?n Gold",
+      "title": "Phiên bản Gold",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -182,13 +182,13 @@
         {
           "refId": "A",
           "expr": "day28_pipeline_gold_version",
-          "legendFormat": "Phi?n b?n"
+          "legendFormat": "Phiên bản"
         }
       ]
     },
     {
       "id": 7,
-      "title": "Th?i gian k? t? l?n publish",
+      "title": "Thời gian từ lần công bố Gold gần nhất",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -210,13 +210,13 @@
         {
           "refId": "A",
           "expr": "time() - day28_pipeline_published_seconds",
-          "legendFormat": "Tu?i b?n c?ng b?"
+          "legendFormat": "Thời gian từ lần công bố",
         }
       ]
     },
     {
       "id": 8,
-      "title": "?? tr? CDC",
+      "title": "Độ trễ CDC",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -238,13 +238,13 @@
         {
           "refId": "A",
           "expr": "day28_pipeline_cdc_delay_seconds",
-          "legendFormat": "?? tr?"
+          "legendFormat": "Độ trễ"
         }
       ]
     },
     {
       "id": 9,
-      "title": "L??t g?i tool theo t?n",
+      "title": "Lượt gọi theo công cụ",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -272,7 +272,7 @@
     },
     {
       "id": 10,
-      "title": "Tool b? t? ch?i theo vai tr?",
+      "title": "Lượt bị từ chối theo công cụ và vai trò",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -294,13 +294,13 @@
         {
           "refId": "A",
           "expr": "sum by (tool, role) (rate(day28_agent_tool_denied_total[5m]))",
-          "legendFormat": "{{tool}} ? {{role}}"
+          "legendFormat": "{{tool}} · {{role}}"
         }
       ]
     },
     {
       "id": 11,
-      "title": "K?t qu? ch?y sandbox",
+      "title": "Kết quả chạy sandbox",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -328,7 +328,7 @@
     },
     {
       "id": 12,
-      "title": "K?t qu? t?c v? A2A",
+      "title": "Kết quả tác vụ A2A",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
