@@ -20,3 +20,20 @@ litellm_settings:
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   database_url: os.environ/DATABASE_URL
+
+mcp_servers:
+  data:
+    url: http://mcp-data:8100/mcp
+    transport: http
+    extra_headers: [authorization]
+    description: CRM, ERP, Gold, and lineage data tools
+  knowledge:
+    url: http://mcp-knowledge:8100/mcp
+    transport: http
+    extra_headers: [authorization]
+    description: Role-filtered policy document search
+  actions:
+    url: http://mcp-actions:8100/mcp
+    transport: http
+    extra_headers: [authorization]
+    description: Approved ERP credit request writes

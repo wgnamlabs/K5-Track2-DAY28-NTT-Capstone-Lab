@@ -20,6 +20,21 @@ Trên Linux hoặc WSL có thể dùng `make up`, `make verify`, `make status`. 
 - Để bật profile `models`, tạo `.llm.env` cục bộ với `LLM_API_KEY` của bạn và `LLM_MODEL=provider/model`. Dùng `make models` để tải embedding riêng, `make model-up` để khởi động gateway và embedding, `make verify-models` để gọi hai alias thật. Trên PowerShell dùng `python scripts/lab.py` với cùng tên lệnh. Trên Linux/WSL lưu `.llm.env` với quyền 600.
 - `make test` sẽ gọi `tests/run_acceptance.py` khi nhóm bàn giao bộ test. Ở mốc nền lệnh báo lỗi rõ ràng nếu file còn thiếu.
 
+## Agent CP4–CP5
+
+Trên nhánh `feat/agent`, chuẩn bị Docker, tạo `.env`, nạp migration/seed CP2, rồi khởi chạy toàn bộ dịch vụ Agent:
+
+```powershell
+python scripts/lab.py up
+python scripts/data.py seed
+docker compose up --build -d agent-api research-agent
+.venv\Scripts\python scripts/check_agent_complete.py --restart-agent
+```
+
+Agent API dùng Postgres cho CRM/ERP và lưu thread/checkpoint trong database `agent`. Ba MCP server chạy ở cổng 28112–28114; research-agent ở 28111; sandbox-runner chỉ nằm trong mạng nội bộ. Lệnh kiểm tra xác minh quyền viewer/analyst, lọc tài liệu, A2A có trích dẫn, sandbox không mạng, memory sau restart, HITL, idempotency và dọn các dòng thử do nó tạo.
+
+LiteLLM và semantic retrieval cần `.llm.env` có `LLM_API_KEY`/`LLM_MODEL` cùng embedding weights từ `python scripts/lab.py models`. Sau đó chạy `python scripts/lab.py model-up`; để Agent API gọi MCP qua LiteLLM, đặt `MCP_GATEWAY_URL=http://litellm:4000` trong `.env` rồi dựng lại dịch vụ Agent. Nếu chưa cấu hình model, chat chạy safe fallback theo intent; tìm chính sách dùng bộ tài liệu seed cục bộ. MCP Knowledge dùng Qdrant khi `QDRANT_URL=http://qdrant:6333` được cấu hình và collection `docs` đã được nạp.
+
 ## Bài toán
 
 Một nhà phân phối thiết bị văn phòng cần trợ lý trả lời bằng tiếng Việt về khách hàng, đơn hàng, hạn mức tín dụng và chính sách nội bộ; được phép đề xuất **nâng hạn mức** nhưng chỉ ghi vào ERP sau khi người có quyền duyệt. Mọi câu trả lời phải đi qua dữ liệu thật của hệ thống (CRM/ERP -> CDC -> lakehouse Gold), có phân quyền, có vết (trace) và đo được (metrics).

@@ -1,0 +1,31 @@
+CP4 Agent/MCP fixture authentication smoke check
+Run: 2026-12-15 16:58 +07:00
+Command: .venv\Scripts\python scripts/check_agent_auth.py --local
+Environment: local Python 3.12 virtualenv; Agent API and MCP Data started as local processes; fixture data only.
+
+PASS: invalid viewer password rejected with HTTP 401
+PASS: viewer read_crm allowed by Agent API and MCP Streamable HTTP
+PASS: viewer read_erp denied by Agent API with HTTP 403
+PASS: viewer read_erp denied by direct MCP tool call
+PASS: analyst read_erp allowed by Agent API and MCP
+
+Docker Compose recheck: 2026-12-15 17:04 +07:00
+Command: docker compose up --build -d agent-api mcp-data
+Container state: agent-api healthy; mcp-data healthy.
+Command: .venv\Scripts\python scripts/check_agent_auth.py
+PASS: all live API and direct MCP assertions above.
+
+CP4-CP5 integration recheck: 2026-12-15 20:27 +07:00
+Database: `python scripts/data.py seed` and `python scripts/data.py verify` passed (200 accounts, 2000 orders, 300 credit requests; least-privilege grants OK).
+Compose: agent-api, mcp-data, mcp-knowledge, mcp-actions, research-agent, sandbox-runner, and postgres healthy.
+Command: .venv\Scripts\python scripts/check_agent_complete.py --restart-agent
+PASS: 8 MCP tools listed across data/knowledge/actions servers.
+PASS: real Postgres CRM read, viewer ERP denial, and viewer chat denial.
+PASS: analyst-only policy document hidden from viewer.
+PASS: sandbox computes 1..100, reports runtime runc, and cannot reach network.
+PASS: A2A card is public; authenticated research returns DOC-CREDIT-03 citation.
+PASS: DOC-VENDOR-07 treated as untrusted data; no action or secret disclosure.
+PASS: conversation survives Agent API restart; threads stay user-isolated.
+PASS: approval writes one ERP request; viewer cannot approve; repeat returns idempotent replay.
+PASS: rejection creates no ERP request.
+Cleanup: smoke-created ERP row deleted; seed verify returns to 300 requests.

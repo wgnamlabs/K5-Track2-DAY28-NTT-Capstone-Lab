@@ -84,6 +84,158 @@ services:
     networks: [core-net]
     mem_limit: 1g
 
+  agent-api:
+    build:
+      context: .
+      dockerfile: services/agent/Dockerfile
+    command: ["uvicorn", "agent_api:app", "--host", "0.0.0.0", "--port", "8101"]
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?Run python scripts/lab.py init-env}
+      ANALYST_PASSWORD: ${ANALYST_PASSWORD:?Set ANALYST_PASSWORD in .env}
+      VIEWER_PASSWORD: ${VIEWER_PASSWORD:?Set VIEWER_PASSWORD in .env}
+      STATE_DATABASE_URL: postgresql://agent_state:${AGENT_DB_PASSWORD:?Run python scripts/lab.py init-env}@postgres:5432/agent
+      MCP_DATA_URL: http://mcp-data:8100/mcp
+      MCP_KNOWLEDGE_URL: http://mcp-knowledge:8100/mcp
+      MCP_ACTIONS_URL: http://mcp-actions:8100/mcp
+      MCP_GATEWAY_URL: ${MCP_GATEWAY_URL:-}
+      LITELLM_URL: http://litellm:4000
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Run python scripts/lab.py init-env}
+      SANDBOX_URL: http://sandbox-runner:8080
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN:?Run python scripts/lab.py init-env}
+      A2A_URL: http://research-agent:8100
+      A2A_TOKEN: ${A2A_TOKEN:?Run python scripts/lab.py init-env}
+    ports:
+      - "127.0.0.1:28101:8101"
+    networks: [core-net, agents-net, sandbox-net]
+    mem_limit: 512m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mcp-data:
+        condition: service_healthy
+      mcp-knowledge:
+        condition: service_healthy
+      mcp-actions:
+        condition: service_healthy
+      sandbox-runner:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8101/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+
+  mcp-data:
+    build:
+      context: .
+      dockerfile: services/agent/Dockerfile
+    command: ["python", "mcp_data.py"]
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?Run python scripts/lab.py init-env}
+      MCP_PORT: "8100"
+      SOURCE_DATABASE_URL: postgresql://agent_app:${APP_DB_PASSWORD:?Run python scripts/lab.py init-env}@postgres:5432/capstone
+      PIPELINE_URL: http://pipeline:8000
+      PIPELINE_TOKEN: ${PIPELINE_TOKEN:?Run python scripts/lab.py init-env}
+    ports:
+      - "127.0.0.1:28112:8100"
+    networks: [core-net, agents-net]
+    mem_limit: 384m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+
+  mcp-knowledge:
+    build:
+      context: .
+      dockerfile: services/agent/Dockerfile
+    command: ["python", "mcp_knowledge.py"]
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?Run python scripts/lab.py init-env}
+      MCP_PORT: "8100"
+      QDRANT_URL: ${QDRANT_URL:-}
+      QDRANT_API_KEY: ${QDRANT_API_KEY:?Run python scripts/lab.py init-env}
+      LITELLM_URL: http://litellm:4000
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Run python scripts/lab.py init-env}
+    ports:
+      - "127.0.0.1:28113:8100"
+    networks: [core-net, agents-net]
+    mem_limit: 384m
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+
+  mcp-actions:
+    build:
+      context: .
+      dockerfile: services/agent/Dockerfile
+    command: ["python", "mcp_actions.py"]
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?Run python scripts/lab.py init-env}
+      MCP_PORT: "8100"
+      SOURCE_DATABASE_URL: postgresql://agent_app:${APP_DB_PASSWORD:?Run python scripts/lab.py init-env}@postgres:5432/capstone
+    ports:
+      - "127.0.0.1:28114:8100"
+    networks: [core-net, agents-net]
+    mem_limit: 384m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+
+  research-agent:
+    build:
+      context: .
+      dockerfile: services/agent/Dockerfile
+    command: ["uvicorn", "research_agent:app", "--host", "0.0.0.0", "--port", "8100"]
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?Run python scripts/lab.py init-env}
+      A2A_TOKEN: ${A2A_TOKEN:?Run python scripts/lab.py init-env}
+      A2A_PUBLIC_URL: http://127.0.0.1:28111/
+      MCP_KNOWLEDGE_URL: http://mcp-knowledge:8100/mcp
+      MCP_GATEWAY_URL: ${MCP_GATEWAY_URL:-}
+      LITELLM_URL: http://litellm:4000
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Run python scripts/lab.py init-env}
+    ports:
+      - "127.0.0.1:28111:8100"
+    networks: [agents-net]
+    mem_limit: 384m
+    depends_on:
+      mcp-knowledge:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+
+  sandbox-runner:
+    build: ./services/sandbox-runner
+    environment:
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN:?Run python scripts/lab.py init-env}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks: [sandbox-net]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 384m
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5)"]
+      interval: 5s
+      timeout: 7s
+      retries: 6
+
   vllm-embedding:
     image: vllm/vllm-openai-cpu:v0.35.0
     profiles: [models]
