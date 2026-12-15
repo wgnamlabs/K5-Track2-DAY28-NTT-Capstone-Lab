@@ -2,7 +2,23 @@
 
 Nhóm 3–6 người dựng lại **toàn bộ** một nền tảng "trợ lý dữ liệu nội bộ" chạy bằng Docker Compose trên laptop, rồi nộp **link repo công khai** lên LMS.
 
-> Repo này **không chứa code chạy được**. Chỉ có đặc tả, pseudo code, hướng dẫn, bộ test chấp nhận (mô tả) và rubric. Compose, Dockerfile, SQL, Python, YAML cấu hình: nhóm tự viết.
+Repo nhóm đã có bản nền cho Postgres, Kafka, S3 và Qdrant. Các chặng CDC, Lakehouse, Agent và quan sát được triển khai qua các PR trong [TEAM.md](TEAM.md).
+
+## Chạy bản nền
+
+Docker Compose và Python 3.11+ là đủ cho bản nền. Trên PowerShell:
+
+```powershell
+python scripts/lab.py up
+python scripts/lab.py verify
+python scripts/lab.py status
+```
+
+Trên Linux hoặc WSL có thể dùng `make up`, `make verify`, `make status`. Lệnh `up` sinh `.env` khi chưa có, dựng 4 service nền, tạo 3 bucket và kiểm lại. Chạy lặp giữ volume và dữ liệu. Dừng bằng `python scripts/lab.py stop` hoặc `make stop`. Nếu thay bí mật hoặc schema sau lần khởi tạo Postgres đầu, cập nhật vai trò/schema bằng migration cho volume hiện có.
+
+- S3 lưu ở service `minio`, dùng image [PGSTY Silo tương thích MinIO](https://hub.docker.com/r/pgsty/minio) ghim digest vì image upstream không kéo được. Cổng API là 28103, console 28104, user `day28-admin`. Qdrant dùng cổng 28107 và header `api-key`. Các cổng bind localhost.
+- Để bật profile `models`, tạo `.llm.env` cục bộ với `LLM_API_KEY` của bạn và `LLM_MODEL=provider/model`. Dùng `make models` để tải embedding riêng, `make model-up` để khởi động gateway và embedding, `make verify-models` để gọi hai alias thật. Trên PowerShell dùng `python scripts/lab.py` với cùng tên lệnh. Trên Linux/WSL lưu `.llm.env` với quyền 600.
+- `make test` sẽ gọi `tests/run_acceptance.py` khi nhóm bàn giao bộ test. Ở mốc nền lệnh báo lỗi rõ ràng nếu file còn thiếu.
 
 ## Bài toán
 
@@ -33,4 +49,4 @@ Prometheus + Grafana (SLO) ; Langfuse (+ClickHouse, Redis) trace
 
 ## Quy trình làm việc
 
-Một người tạo repo công khai của nhóm từ repo này (Use this template / fork), mời các bạn còn lại. Mỗi vai một nhánh, hợp nhất bằng Pull Request có review chéo (lịch sử commit là bằng chứng đóng góp). Điền [TEAM.md](TEAM.md). Không commit bí mật (`.env`, khóa mô hình): repo công khai, lộ khóa là bị trừ điểm nặng và khóa bị thu hồi.
+Mỗi vai một nhánh, hợp nhất bằng Pull Request có review chéo. Điền họ tên, MSSV và GitHub trong [TEAM.md](TEAM.md). Giữ bí mật cục bộ và lịch sử đóng góp trong Git.

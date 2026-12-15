@@ -1,0 +1,14 @@
+CP1 foundation verification
+Timestamp UTC: 2026-12-15T08:56:05.3789468Z
+Command: python scripts/lab.py verify
+
+Postgres: logical WAL, pgvector, five databases, source schemas and CDC role OK.
+Kafka: KRaft broker accepts topic queries.
+MinIO: lake, artifacts, langfuse buckets present.
+Qdrant: authenticated request OK and anonymous request denied.
+
+Scope: Postgres, Kafka, S3 and Qdrant. AI gateway and embedding are verified separately with verify-models.
+
+Gateway smoke test UTC: 2026-12-15T09:05:54.2905689Z
+LiteLLM started with Postgres, denied an invalid key and listed llm/embed. No provider calls were made.
+Live chat and embedding inference still require .llm.env and the complete local embedding weights.
