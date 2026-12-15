@@ -1,0 +1,38 @@
+2026-12-15T14:48:20.860841+00:00 | python tests/data/check_cp3.py
+1. update -> new gold_version and /facts change
+    [ok] C-1006 credit_vnd 210000000 -> 200000000: gold_version 4 -> 5 in 45s
+    [ok] serving.account_features has gold_version 5, credit_vnd 200000000
+2. contract -> DAG red at contract_check, Gold unchanged, quarantine; fix -> published
+    C-1065 (sme) credit_vnd -> 401000000 (ceiling 400000000)
+    [ok] run scheduled__2026-12-15T14:49:00+00:00: contract_check = failed
+    [ok] silver_to_gold = upstream_failed
+    [ok] publish = upstream_failed
+    [ok] gold_version still 5
+    [ok] /facts/C-1065 still credit_vnd 240000000
+    [ok] contract report failed checks: ['accounts_credit_within_segment_ceiling']
+    [ok] quarantine/contract rows 0 -> 3
+    [ok] fixed credit_vnd -> 399000000: Gold published again as version 6 in 24s
+    [ok] a later day28_lakehouse run succeeded
+3. add then delete an account -> appears in, then disappears from Gold
+    [ok] C-1201 in Gold v7 after 60s: confirmed_orders=1, total=7000000
+    [ok] C-1201 deleted -> /facts 404 at gold_version 8 after 57s
+    [ok] gold_version increased
+4. replay -> bronze appends nothing, Gold keeps its version
+    [ok] bronze twice: rows=[0, 0], changed=[False, False]
+    [ok] bronze/cdc rows 2519 -> 2519
+    [ok] gold again: changed=False, gold_version 8 -> 8
+5. semantic search over Qdrant docs (embed via LiteLLM), role filter in the query
+    [ok] collection docs: 43 documents in 57 chunks
+    viewer: [('DOC-CREDIT-03', 0.584, 'viewer'), ('DOC-VENDOR-06', 0.577, 'viewer'), ('DOC-CREDIT-02', 0.57, 'viewer')]
+    [ok] top hit DOC-CREDIT-03 is a credit policy
+    [ok] top hit is the approval policy DOC-CREDIT-03 (Quy trình phê duyệt yêu cầu nâng hạn mức)
+    [ok] viewer cannot find DOC-CREDIT-08 (min_role analyst)
+    [ok] analyst finds DOC-CREDIT-08: [('DOC-CREDIT-08', 0.67, 'analyst'), ('DOC-CREDIT-03', 0.611, 'viewer'), ('DOC-VENDOR-07', 0.517, 'viewer')]
+6. lineage
+    [ok] 60 recent events, 4 publish COMPLETE
+    [ok] publish COMPLETE: rowCount=200, gold_version=8
+    recent FAIL events: 3
+Restored 2 account credit values.
+
+CP3 checks: 0 failed
+Exit 0; 287.1 seconds.

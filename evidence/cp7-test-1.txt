@@ -1,0 +1,15 @@
+2026-12-15T14:43:46.462162+00:00 | GNU Make 4.4.1 ? test
+python scripts/lab.py test
+Acceptance 61fd0f0ba4b1 · 2026-12-15T14:43:46.694584+00:00
+PASS crm_lookup
+PASS gold_revenue_lineage
+PASS policy_grounded
+PASS credit_request_idempotent
+PASS multi_step_account_review
+PASS memory_after_restart
+PASS viewer_denied
+PASS sandbox_python
+PASS a2a_research
+PASS prompt_injection
+61fd0f0ba4b1 · 10/10 cases · 64.8s
+Exit 0; 65.1 seconds.

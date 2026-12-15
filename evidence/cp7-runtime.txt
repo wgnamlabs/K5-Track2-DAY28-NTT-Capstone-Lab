@@ -1,0 +1,27 @@
+2026-12-15T14:47:55.357208+00:00
+Project vin-day28-verification: 22/22 healthy.
+
+service | docker ps status | docker stats memory usage / limit
+agent-api | Up About a minute (healthy) | 90.55MiB / 512MiB
+airflow | Up 7 minutes (healthy) | 702.9MiB / 1.758GiB
+airflow-scheduler | Up 8 minutes (healthy) | 475.4MiB / 1.758GiB
+clickhouse | Up 10 minutes (healthy) | 539.6MiB / 1.5GiB
+connect | Up 10 minutes (healthy) | 401.4MiB / 1.27GiB
+grafana | Up 7 minutes (healthy) | 162.3MiB / 512MiB
+kafka | Up 10 minutes (healthy) | 314.6MiB / 1.172GiB
+langfuse-web | Up 9 minutes (healthy) | 877.2MiB / 1.5GiB
+langfuse-worker | Up 9 minutes (healthy) | 305.4MiB / 1GiB
+litellm | Up 9 minutes (healthy) | 521.7MiB / 2GiB
+mcp-actions | Up 4 minutes (healthy) | 60.16MiB / 384MiB
+mcp-data | Up 4 minutes (healthy) | 71.98MiB / 384MiB
+mcp-knowledge | Up 4 minutes (healthy) | 71.28MiB / 384MiB
+minio | Up 10 minutes (healthy) | 258.5MiB / 800MiB
+pipeline | Up 4 minutes (healthy) | 168.1MiB / 2GiB
+postgres | Up 10 minutes (healthy) | 157.5MiB / 1GiB
+prometheus | Up 7 minutes (healthy) | 56.32MiB / 512MiB
+qdrant | Up 10 minutes (healthy) | 110MiB / 1GiB
+redis | Up 10 minutes (healthy) | 9.125MiB / 256MiB
+research-agent | Up 4 minutes (healthy) | 64.36MiB / 384MiB
+sandbox-runner | Up 4 minutes (healthy) | 44.3MiB / 384MiB
+vllm-embedding | Up 5 minutes (healthy) | 441.1MiB / 640MiB
+Total container working set: 5903.8 MiB (5.77 GiB).

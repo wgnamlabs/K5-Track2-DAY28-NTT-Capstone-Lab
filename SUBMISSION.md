@@ -18,7 +18,10 @@ git clone <link-repo-cong-khai> /tmp/check && cd /tmp/check
 # tạo .llm.env bằng key của bạn rồi chạy:
 make up && make test
 git log --format='%an' | sort | uniq -c        # mọi thành viên đều có commit
-grep -rIE "sk-or-|BEGIN (RSA|PRIVATE)|password\s*=\s*['\"][^$]" . | head   # không có gì
+git ls-files .env .llm.env '*.pem' '*.key'
+git grep -IlE 'sk-or-v1-[[:alnum:]]{20,}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----' -- .
 ```
 
 Giảng viên clone repo, dùng **key của giảng viên** (nhóm không gửi key; repo chỉ cần đọc key từ `.llm.env` và hỗ trợ đổi nhà cung cấp/model qua `LLM_MODEL`), chạy `make up && make test` và bộ biến thể ẩn. Repo không dựng được từ máy trống = mất điểm A và D.
+
+Hai lệnh Git cuối chỉ kiểm tra các tệp được Git theo dõi. Kết quả cần rỗng. Báo cáo của nhóm nêu profile, runtime sandbox và các phần đã kiểm chứng. [Báo cáo](submission/REPORT.md) · [Kịch bản demo](submission/DEMO.md).

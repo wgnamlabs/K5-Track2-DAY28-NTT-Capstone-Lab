@@ -16,7 +16,7 @@
 3. Airflow DAG mỗi phút gọi pipeline từng bước: `bronze -> silver -> contract -> gold -> publish`. Dữ liệu **không** đi qua Airflow; mỗi task là một lời gọi HTTP idempotent.
 4. Trạng thái pipeline chỉ nằm trong Delta trên MinIO (bucket `lake`): Bronze (sự kiện thô), Silver (bản mới nhất theo khóa), Gold (`account_facts`, `region_summary`), `manifests/latest.json`, `lineage/`, `contracts/`.
 5. `publish` ghi `serving.account_features` trong Postgres và cập nhật manifest (phiên bản Gold).
-6. DAG tài liệu mỗi 10 phút: JSON tài liệu -> Bronze -> Silver -> contract -> embed -> Qdrant `docs`. Việc embed đi qua **LiteLLM alias `embed`** tới dịch vụ `vllm-embedding` (cả pipeline lẫn mcp-knowledge gọi cùng một đường, không service nào tự nhúng mô hình trong image).
+6. DAG tài liệu chạy mỗi 5 phút theo luồng JSON tài liệu → Bronze → Silver → contract → embed → Qdrant `docs`. Pipeline và MCP Knowledge đều dùng alias `embed` của LiteLLM để gọi dịch vụ embedding.
 
 ## Embedding serving
 
@@ -25,7 +25,8 @@ Một container riêng `vllm-embedding` (vLLM chế độ pooling, một mô hì
 ## Luồng một lượt hỏi
 
 ```
-Người dùng --JWT--> agent-api --(LangChain agent)--> LiteLLM(alias llm) <-> nhà cung cấp mô hình ; alias embed -> vllm-embedding
+Người dùng --JWT--> agent-api --(LangGraph)--> LiteLLM(alias llm) <-> nhà cung cấp mô hình
+                                                alias embed -> vllm-embedding
                          |                \
                          |                 +-- tool call --> LiteLLM /mcp --> mcp-data | mcp-knowledge | mcp-actions
                          |                                      (JWT người dùng được chuyển tiếp, MỖI MCP server kiểm lại)

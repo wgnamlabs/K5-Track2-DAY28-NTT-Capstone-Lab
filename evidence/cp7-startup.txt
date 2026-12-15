@@ -1,0 +1,42 @@
+Cold start from fresh Compose volumes
+2026-12-15T14:37:11.887459+00:00 | mingw32-make.exe PYTHON=python up
+python scripts/lab.py up
+Initialized missing local credentials in .env.
+Postgres: logical WAL, pgvector, five databases, source schemas and CDC role OK.
+Kafka: KRaft broker accepts topic queries.
+MinIO: lake, artifacts, langfuse buckets present.
+Qdrant: authenticated request OK and anonymous request denied.
+Loaded seed 28 (bundle 9df92dc48c4c3f9e...).
+vin-cdc connector RUNNING
+  vin.crm.accounts           200 messages (table crm.accounts: 200 rows)
+  vin.erp.orders            2000 messages (table erp.orders: 2000 rows)
+  vin.erp.credit_requests    300 messages (table erp.credit_requests: 300 rows)
+  first event: key={"id": "C-1001"} op=r snapshot=first
+CDC OK: connector vin-cdc RUNNING, snapshot of 3 tables in Kafka.
+Virtual keys available in .work/litellm-keys.env.
+Pipeline: Gold publication and policy index ready.
+Prometheus: 10/10 targets up.
+Grafana: provisioned dashboard has 12 panels.
+Langfuse: web health check passed.
+Exit 0; 211.4 seconds.
+
+Repeat startup after seed guard fix
+2026-12-15T14:42:24.997664+00:00 | GNU Make 4.4.1 ? up
+python scripts/lab.py up
+Postgres: logical WAL, pgvector, five databases, source schemas and CDC role OK.
+Kafka: KRaft broker accepts topic queries.
+MinIO: lake, artifacts, langfuse buckets present.
+Qdrant: authenticated request OK and anonymous request denied.
+Existing source data preserved.
+vin-cdc connector RUNNING
+  vin.crm.accounts           200 messages (table crm.accounts: 200 rows)
+  vin.erp.orders            2000 messages (table erp.orders: 2000 rows)
+  vin.erp.credit_requests    300 messages (table erp.credit_requests: 300 rows)
+  first event: key={"id": "C-1001"} op=r snapshot=first
+CDC OK: connector vin-cdc RUNNING, snapshot of 3 tables in Kafka.
+Virtual keys available in .work/litellm-keys.env.
+Pipeline: Gold publication and policy index ready.
+Prometheus: 10/10 targets up.
+Grafana: provisioned dashboard has 12 panels.
+Langfuse: web health check passed.
+Exit 0; 81.5 seconds.

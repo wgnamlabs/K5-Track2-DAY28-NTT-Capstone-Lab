@@ -1,0 +1,30 @@
+2026-12-15T14:41:06.729370+00:00 | C:\Users\Legion\AppData\Local\Programs\Python\Python313\python.exe scripts/data.py verify
+  accounts         rows=200   sha256=bd6ccc1437a34532... OK
+  orders           rows=2000  sha256=4846356e2a411800... OK
+  credit_requests  rows=300   sha256=60bda0e8a1374507... OK
+  publication_tables         3 OK
+  over_ceiling               0 OK
+  not_million_multiple       0 OK
+  regions                    8 OK
+  agent_app_insert_requests  true OK
+  agent_app_write_elsewhere  false OK
+  agent_app_read_sources     true OK
+  cdc_read_sources           true OK
+  ingest_write_serving       true OK
+  documents                  43 in data/documents
+Verify OK: Postgres equals seed 28, publication day28_publication covers 3 tables, grants least-privilege.
+Exit 0; 0.8 seconds.
+
+2026-12-15T14:47:37.620753+00:00 | python scripts/data.py determinism
+Run 1 bundle sha256: 9df92dc48c4c3f9ea6c80d97a8bd36a4bdd6641060550c7c225b7c4291b69329
+Run 2 bundle sha256: 9df92dc48c4c3f9ea6c80d97a8bd36a4bdd6641060550c7c225b7c4291b69329
+Determinism OK: seed 28 gives identical bytes in 5 files; seed 29 differs.
+Exit 0; 0.3 seconds.
+
+2026-12-15T14:47:37.905046+00:00 | python scripts/data.py cdc-probe
+UPDATE crm.accounts SET credit_vnd = 311000000 WHERE id = 'C-1001'  (was 310000000)
+  event at offset 200: key={"id": "C-1001"} op=u credit_vnd -> 311000000 updated_at=2026-12-15T14:47:39.706883Z
+  commit -> Debezium 366 ms; seen by this probe after 1.5 s (includes polling via docker exec)
+  restored C-1001 to the original value (one more update event).
+CDC probe OK.
+Exit 0; 5.2 seconds.

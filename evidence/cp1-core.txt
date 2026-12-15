@@ -1,0 +1,11 @@
+2026-12-15T14:37:11.887459+00:00 | mingw32-make.exe PYTHON=python up
+Postgres: logical WAL, pgvector, five databases, source schemas and CDC role OK.
+Kafka: KRaft broker accepts topic queries.
+MinIO: lake, artifacts, langfuse buckets present.
+Qdrant: authenticated request OK and anonymous request denied.
+
+2026-12-15T14:40:43.285145+00:00 | mingw32-make.exe PYTHON=python verify-models
+python scripts/lab.py verify-models
+LiteLLM: wrong key denied, embed returned 384 dimensions.
+LiteLLM: llm returned chat content and Prometheus metrics are available.
+Exit 0; 23.4 seconds.

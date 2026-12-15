@@ -1,0 +1,6 @@
+2026-12-15T14:47:43.079490+00:00 | python tests/demo_day28.py
+C-1149: 130000000 -> 129000000 VND. Gold 3 -> 4 in 24.4s.
+Review confirmed the credit, revenue and four live tools. Langfuse trace 72ea56028cc3c2937b9a6e87a9e8a127.
+Viewer approval: 403. Analyst approval: R-3055131014 submitted once. Langfuse trace 3438320ba0f9d2ae26cd6f53c39b23a0.
+Restored the original credit and removed the demo request.
+Exit 0; 37.1 seconds.

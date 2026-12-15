@@ -1,0 +1,7 @@
+2026-12-15T14:47:23.524809+00:00 | python scripts/check_agent_auth.py
+PASS: viewer/analyst rights at Agent API and MCP; missing authentication rejected
+PASS: MCP inventory 5 data + 2 knowledge + 1 action
+PASS: MCP Actions requires approval even for analyst
+PASS: LiteLLM MCP forwards the user JWT and preserves viewer denial
+PASS: role filter also applies to direct document lookup
+Exit 0; 1.0 seconds.

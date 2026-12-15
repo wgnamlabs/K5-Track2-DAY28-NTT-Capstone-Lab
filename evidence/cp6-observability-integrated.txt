@@ -1,0 +1,51 @@
+2026-12-15T14:49:25.796752+00:00 | Prometheus runtime and dashboard check
+  SUCCESS
+
+2026-12-15T14:49:26.312581+00:00
+chat_availability_1h = ['1']
+chat_p95_5m_seconds = ['4.968749999999999']
+chat_count_1h = ['52.89373183730936']
+litellm_provider_cost_usd = ['0']
+published_gold = ['5']
+cdc_delay_seconds = ['43.521']
+Panel  1 Trạng thái thu thập metrics: [10] series
+Panel  2 Tỷ lệ chat thành công trong 1 giờ: [1] series
+Panel  3 Độ trễ P95 của Agent và LiteLLM: [1, 1] series
+Panel  4 Chi phí mô hình: [1] series
+Panel  5 Token vào và ra mỗi giây: [1, 1] series
+Panel  6 Phiên bản Gold: [1] series
+Panel  7 Thời gian từ lần công bố Gold gần nhất: [1] series
+Panel  8 Độ trễ CDC: [1] series
+Panel  9 Lượt gọi theo công cụ: [9] series
+Panel 10 Lượt bị từ chối theo công cụ và vai trò: [3] series
+Panel 11 Kết quả chạy sandbox: [3] series
+Panel 12 Kết quả tác vụ A2A: [3] series
+Stopping sandbox-runner temporarily to exercise ScrapeDown.
+ Container vin-day28-verification-sandbox-runner-1 Stopping
+ Container vin-day28-verification-sandbox-runner-1 Stopped
+ScrapeDown sandbox-runner firing: 78.4s
+ Container vin-day28-verification-sandbox-runner-1 Starting
+ Container vin-day28-verification-sandbox-runner-1 Started
+sandbox-runner up and ScrapeDown cleared: 21.1s
+Prometheus: 10/10 targets up.
+Grafana: provisioned dashboard has 12 panels.
+Langfuse: web health check passed.
+Exit 0.
+
+2026-12-15T14:57:03.655269+00:00 | Pipeline outage and recovery on main
+ Container vin-day28-pipeline-1 Stopping
+ Container vin-day28-pipeline-1 Stopped
+ScrapeDown pipeline firing: 81.3s
+ Container vin-day28-kafka-1 Waiting
+ Container vin-day28-minio-1 Waiting
+ Container vin-day28-postgres-1 Waiting
+ Container vin-day28-kafka-1 Healthy
+ Container vin-day28-postgres-1 Healthy
+ Container vin-day28-minio-1 Healthy
+ Container vin-day28-pipeline-1 Starting
+ Container vin-day28-pipeline-1 Started
+Pipeline up and ScrapeDown cleared: 9.1s
+Prometheus: 10/10 targets up.
+Grafana: provisioned dashboard has 12 panels.
+Langfuse: web health check passed.
+Exit 0.
