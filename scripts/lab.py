@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 import os
 import secrets
@@ -17,6 +18,7 @@ CORE = ("postgres", "kafka", "minio", "qdrant")
 BUCKETS = ("lake", "artifacts", "langfuse")
 MODEL = "paraphrase-multilingual-MiniLM-L12-v2"
 REVISION = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
+WEIGHTS_SHA256 = "eaa086f0ffee582aeb45b36e34cdd1fe2d6de2bef61f8a559a1bbc9bd955917b"
 MODEL_FILES = (
     "1_Pooling/config.json",
     "config.json",
@@ -148,19 +150,30 @@ def models():
     for name in MODEL_FILES:
         target = model_dir / name
         if target.is_file() and target.stat().st_size > 0:
+            if name == "model.safetensors":
+                verify_weights(target)
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        url = f"https://huggingface.co/sentence-transformers/{MODEL}/resolve/{REVISION}/{name}"
+        url = f"https://huggingface.co/sentence-transformers/{MODEL}/resolve/{REVISION}/{name}?download=true"
         print(f"Downloading {name}...", flush=True)
         with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temporary:
             temporary_path = Path(temporary.name)
         try:
             with urlopen(url, timeout=120) as response, temporary_path.open("wb") as output:
                 shutil.copyfileobj(response, output)
+            if name == "model.safetensors":
+                verify_weights(temporary_path)
             temporary_path.replace(target)
         finally:
             temporary_path.unlink(missing_ok=True)
     print(f"Model available in models/{MODEL}.", flush=True)
+
+
+def verify_weights(path):
+    with path.open("rb") as weights:
+        digest = hashlib.file_digest(weights, "sha256").hexdigest()
+    if digest != WEIGHTS_SHA256:
+        raise RuntimeError(f"Embedding model checksum mismatch at {path.name}.")
 
 
 def model_up():
