@@ -24,3 +24,11 @@ Verify OK: Postgres equals seed 28, publication day28_publication covers 3 table
 Replication slot (pg_replication_slots): day28_debezium | pgoutput | active = t
 $ docker compose run --rm register-cdc   # second registration is idempotent
 vin-cdc connector RUNNING
+
+Re-run after the Docker restart (output format with Debezium latency):
+$ python scripts/data.py cdc-probe
+UPDATE crm.accounts SET credit_vnd = 311000000 WHERE id = 'C-1001'  (was 310000000)
+  event at offset 204: key={"id": "C-1001"} op=u credit_vnd -> 311000000 updated_at=2026-12-15T10:12:03.230361Z
+  commit -> Debezium 180 ms; seen by this probe after 1.7 s (includes polling via docker exec)
+  restored C-1001 to the seed value (one more update event).
+CDC probe OK.
